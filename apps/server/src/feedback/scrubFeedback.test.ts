@@ -143,9 +143,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "a two-letter username such as t3",
-      "t3 thread send failed for t3",
+      "wino thread send failed for t3",
       ["t3"],
-      "t3 thread send failed for t3",
+      "wino thread send failed for t3",
     ],
     ["a 1,200-character adversarial path", `/a/b${" x/".repeat(398)}`, [], "[redacted]"],
   ])("scrubs %s", (_, text, sensitive, expected) => {

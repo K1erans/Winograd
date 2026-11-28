@@ -447,6 +447,9 @@ importers:
       '@effect/tsgo':
         specifier: 0.67.1
         version: 0.67.1
+      '@oxlint/plugins':
+        specifier: 1.94.0
+        version: 1.94.0
       '@shadcn/lint':
         specifier: 0.1.5
         version: 0.1.5
