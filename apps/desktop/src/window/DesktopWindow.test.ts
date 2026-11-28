@@ -1007,7 +1007,7 @@ describe("DesktopWindow", () => {
       yield* Effect.gen(function* () {
         const windows = yield* DesktopWindow.DesktopWindow;
         const state = yield* DesktopState.DesktopState;
-        yield* Ref.set(state.quitting, true);
+        yield* state.beginQuit;
 
         yield* windows.showConnectingSplash;
         yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
@@ -1058,7 +1058,7 @@ describe("DesktopWindow", () => {
               : windows.handleBackendReady(new URL("http://127.0.0.1:3773"))
           ).pipe(Effect.forkChild({ startImmediately: true }));
           yield* Deferred.await(creationStarted);
-          yield* Ref.set(state.quitting, true);
+          yield* state.beginQuit;
           yield* Deferred.succeed(releaseCreation, undefined);
           assert.isTrue(Exit.isSuccess(yield* Fiber.await(fiber)));
           assert.equal(yield* Ref.get(createCount), 1);
@@ -1112,7 +1112,7 @@ describe("DesktopWindow", () => {
                 : windows.dispatchMenuAction("open-settings");
           const fiber = yield* creation.pipe(Effect.forkChild({ startImmediately: true }));
           yield* Deferred.await(previewStarted);
-          yield* Ref.set(state.quitting, true);
+          yield* state.beginQuit;
           // Cover both an already-destroyed window and one shutdown has yet to destroy.
           fake.isDestroyed.mockReturnValue(entry !== "backend ready");
           yield* Deferred.succeed(releasePreview, undefined);

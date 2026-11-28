@@ -1343,6 +1343,29 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
     }),
   );
 
+  it.effect("fails later requests when the protocol closes while classifying its exit", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const classifying = yield* Deferred.make<void>();
+      const protocolScope = yield* Scope.make();
+      const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+        stdio,
+        terminationError: Deferred.succeed(classifying, undefined).pipe(
+          Effect.andThen(Effect.never),
+        ),
+        serverRequestMethods: new Set(),
+      }).pipe(Scope.provide(protocolScope));
+      yield* Queue.end(input);
+      yield* Deferred.await(classifying);
+      yield* Scope.close(protocolScope, Exit.void);
+
+      const error = yield* transport
+        .notify("session/cancel", { sessionId: "session-1" })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, AcpError.AcpTransportError);
+    }),
+  );
+
   it.effect("answers a pending request from a final response without a trailing newline", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();

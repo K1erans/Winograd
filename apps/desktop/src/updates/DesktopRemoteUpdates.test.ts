@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -513,7 +512,7 @@ describe("DesktopRemoteUpdates", () => {
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* settle;
 
-        yield* Ref.set(desktopState.quitting, true);
+        yield* desktopState.beginQuit;
         yield* Queue.offer(commits, {
           version: 1,
           type: "commitDesktopUpdate",
@@ -689,7 +688,7 @@ describe("DesktopRemoteUpdates", () => {
         const desktopState = yield* DesktopState.DesktopState;
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* settle;
-        yield* Ref.set(desktopState.quitting, true);
+        yield* desktopState.beginQuit;
 
         yield* Queue.offer(requests, request("req-9"));
         yield* settle;

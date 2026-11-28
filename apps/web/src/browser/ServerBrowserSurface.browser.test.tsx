@@ -278,4 +278,90 @@ describe("ServerBrowserSurface frames", () => {
     await act(() => mocks.painted?.());
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it("waits for a first frame again after the stream switches tabs", async () => {
+    setup();
+    const onNoFrames = vi.fn();
+    const surface = (tabId: string) => (
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-frames")}
+        threadId="thread-frames"
+        tabId={tabId}
+        visible
+        followSize={false}
+        onNoFrames={onNoFrames}
+        className="flex-1"
+      />
+    );
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    await using screen = await render(surface("tab-first"), { container });
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    await act(() => mocks.painted?.());
+
+    await screen.rerender(surface("tab-second"));
+    expect(mocks.createClient).toHaveBeenCalledTimes(2);
+    using _timers = fakeTimers();
+    await act(() => mocks.createClient.mock.calls.at(-1)![1].onConnectedChange(true));
+    await act(() => vi.advanceTimersByTime(10_000));
+    expect(onNoFrames).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ServerBrowserSurface page overlays", () => {
+  it("does not bring back a page's pickers after the stream reconnects", async () => {
+    setup();
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    const control = { canOperate: true, controller: "you", generation: 1, dialog: null } as const;
+    await act(() => {
+      handlers.onFileChooser?.({
+        multiple: false,
+        accept: "",
+        uploadUrl: "https://preview.test/upload",
+        credentials: false,
+      });
+      handlers.onSelectMenu?.({
+        id: "select-1",
+        options: [{ label: "Stale option", disabled: false }],
+        selectedIndex: 0,
+        x: 10,
+        y: 10,
+        width: 100,
+        height: 20,
+      });
+    });
+    await expect.element(screen.getByText("Choose file")).toBeInTheDocument();
+    await expect.element(screen.getByText("Stale option")).toBeInTheDocument();
+
+    await act(() => handlers.onConnectedChange(false));
+    await act(() => handlers.onConnectedChange(true));
+    await act(() => handlers.onControl?.(control));
+    expect(document.body.textContent).not.toContain("Choose file");
+    expect(document.body.textContent).not.toContain("Stale option");
+  });
+
+  it("drops the file picker when another viewer takes control", async () => {
+    setup();
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() =>
+      handlers.onFileChooser?.({
+        multiple: false,
+        accept: "",
+        uploadUrl: "https://preview.test/upload",
+        credentials: false,
+      }),
+    );
+    await expect.element(screen.getByText("Choose file")).toBeInTheDocument();
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 2, dialog: null }),
+    );
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 3, dialog: null }),
+    );
+    expect(document.body.textContent).not.toContain("Choose file");
+  });
 });

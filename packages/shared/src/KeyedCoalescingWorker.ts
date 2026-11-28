@@ -12,6 +12,7 @@ interface KeyedCoalescingWorkerState<K, V> {
   readonly latestByKey: Map<K, V>;
   readonly queuedKeys: Set<K>;
   readonly activeKeys: Set<K>;
+  readonly closed: boolean;
 }
 
 export const makeKeyedCoalescingWorker = Effect.fn(
@@ -25,7 +26,10 @@ export const makeKeyedCoalescingWorker = Effect.fn(
     latestByKey: new Map(),
     queuedKeys: new Set(),
     activeKeys: new Set(),
+    closed: false,
   });
+  // Queued work is dropped on close, so drainers must not wait for it.
+  yield* Effect.addFinalizer(() => TxRef.update(stateRef, (state) => ({ ...state, closed: true })));
 
   const completeKey = (key: K): Effect.Effect<void> =>
     TxRef.modify(stateRef, (state) => {
@@ -81,6 +85,7 @@ export const makeKeyedCoalescingWorker = Effect.fn(
 
   const enqueue: KeyedCoalescingWorker<K, V>["enqueue"] = (key, value) =>
     TxRef.modify(stateRef, (state) => {
+      if (state.closed) return [false, state] as const;
       const latestByKey = new Map(state.latestByKey);
       const existing = latestByKey.get(key);
       latestByKey.set(key, existing === undefined ? value : options.merge(existing, value));
@@ -101,7 +106,8 @@ export const makeKeyedCoalescingWorker = Effect.fn(
   const drainKey: KeyedCoalescingWorker<K, V>["drainKey"] = (key) =>
     TxRef.get(stateRef).pipe(
       Effect.tap((state) =>
-        state.latestByKey.has(key) || state.queuedKeys.has(key) || state.activeKeys.has(key)
+        !state.closed &&
+        (state.latestByKey.has(key) || state.queuedKeys.has(key) || state.activeKeys.has(key))
           ? Effect.txRetry
           : Effect.void,
       ),

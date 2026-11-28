@@ -85,6 +85,7 @@ vi.mock("~/hooks/useSettings", () => ({
 import {
   BrowserRecordingConflictError,
   findActiveBrowserRecordingRuntimeTabId,
+  isBrowserRecordingStartCancelledError,
   readActiveBrowserRecordingTabIds,
   readActiveBrowserRecordingTargets,
   startBrowserRecording,
@@ -208,6 +209,16 @@ describe("browser recording", () => {
 
     expect(stopScreencast).toHaveBeenCalledWith("recording-tab");
     expect(events.at(-1)).toBe("clear");
+  });
+
+  it("never starts the screencast of a recording stopped while it was starting", async () => {
+    const started = startBrowserRecording("recording-tab");
+    const stopped = stopBrowserRecording("recording-tab");
+
+    await expect(started).rejects.toSatisfy(isBrowserRecordingStartCancelledError);
+    await expect(stopped).resolves.toBeNull();
+    expect(startScreencast).not.toHaveBeenCalled();
+    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
   });
 
   it("records separate tabs concurrently", async () => {

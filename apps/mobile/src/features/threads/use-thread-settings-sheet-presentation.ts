@@ -62,12 +62,13 @@ export function useThreadSettingsSheetPresentation(input: {
     editorRef.current?.blur();
 
     requestAnimationFrame(() => {
-      // A composer unmounted during the frame takes its editor with it; present nothing.
-      if (
-        !isActiveRef.current ||
-        openingIdRef.current !== openingId ||
-        editorRef.current === null
-      ) {
+      if (!isActiveRef.current || openingIdRef.current !== openingId) {
+        return;
+      }
+      // The editor left during the frame; present nothing, but leave a state open() can leave again.
+      if (editorRef.current === null) {
+        isActiveRef.current = false;
+        setPhase("closed");
         return;
       }
       setPhase("visible");

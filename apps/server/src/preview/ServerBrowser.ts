@@ -3569,6 +3569,13 @@ const make = Effect.gen(function* () {
       capacity: VIEWER_OUTPUT_LIMIT,
       strategy: "dropping",
     });
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    // Registered before the session so it runs after detach; a frame arriving mid-teardown re-arms it.
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (settleTimer !== null) clearTimeout(settleTimer);
+      }),
+    );
     const session = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: () => tab.page.context().newCDPSession(tab.page),
@@ -3693,12 +3700,6 @@ const make = Effect.gen(function* () {
       }).catch(() => null);
       if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
     };
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        if (settleTimer !== null) clearTimeout(settleTimer);
-      }),
-    );
     let screencastStarted = false;
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;

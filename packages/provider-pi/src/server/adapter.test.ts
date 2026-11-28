@@ -3010,6 +3010,52 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect.each(["exits", "refuses"] as const)(
+    "ends a turn by whether Pi lives when it %s before acknowledging an abort",
+    (failure) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        const running = yield* takeEvent((event) => event.type === "provider_turn.updated");
+        if (running.type !== "provider_turn.updated") return yield* Effect.die("Missing turn");
+        fake.setStreaming(true);
+        yield* fake.emit({ type: "response", command: "prompt", success: true });
+        yield* fake.emit({ type: "agent_start" });
+        fake.deferNextLifecycle("abort");
+        const interrupt = yield* runtime
+          .interruptTurn({ providerThread, providerTurnId: running.providerTurn.id })
+          .pipe(Effect.result, Effect.forkScoped);
+        const abort = yield* fake.takeRequest("abort");
+        if (failure === "exits") yield* fake.closeStdout;
+        else {
+          yield* fake.emit({
+            type: "response",
+            id: abort["id"],
+            command: "abort",
+            success: false,
+            error: "busy",
+          });
+        }
+        assert.equal((yield* Fiber.join(interrupt))._tag, "Failure");
+        if (failure === "refuses") {
+          fake.setStreaming(false);
+          yield* fake.emit({ type: "agent_settled" });
+        }
+        const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+        assert.equal(
+          terminal.type === "turn.terminal" ? terminal.status : undefined,
+          failure === "exits" ? "interrupted" : "completed",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each([false, true, "previous"] as const)(
     "resets applied thinking when returning to Pi default (failed first restore: %s)",
     (failFirstRestore) =>

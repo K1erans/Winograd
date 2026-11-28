@@ -742,6 +742,26 @@ describe("VoiceInputController", () => {
     await first.controller.interruptRecording();
   });
 
+  it("retries a failed start once its microphone is released, not as already active", async () => {
+    const stopEntered = deferred<void>();
+    const stopped = deferred<void>();
+    const harness = createHarness();
+    harness.recorder.prepareToRecordAsync.mockRejectedValueOnce(new Error("busy"));
+    harness.recorder.stop.mockImplementationOnce(async () => {
+      stopEntered.resolve(undefined);
+      await stopped.promise;
+    });
+    const failing = harness.controller.start();
+    await stopEntered.promise;
+    expect(harness.controller.currentState.errorCode).toBe("start-failed");
+
+    const retrying = harness.controller.start();
+    stopped.resolve(undefined);
+    await Promise.all([failing, retrying]);
+    expect(harness.controller.currentState.phase).toBe("recording");
+    await harness.controller.interruptRecording();
+  });
+
   it("does not start a canceled waiter or let it release another recording", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<void>();

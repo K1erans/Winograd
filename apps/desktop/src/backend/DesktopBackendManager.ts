@@ -1032,7 +1032,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
             const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
               const activeRun = Option.getOrUndefined(latest.active);
-              if (activeRun?.id !== runId) {
+              if (activeRun?.id !== runId || activeRun.stopRequested) {
                 return [false, latest] as const;
               }
 

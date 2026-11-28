@@ -159,6 +159,14 @@ function InlineAudio(
       playRequested.current &&
       requestGeneration.current === generation &&
       isAudioSessionOwner(token);
+    // A request made while already inactive gets no AppState change to cancel it.
+    const canStillPlay = () => {
+      if (!isCurrentRequest()) return false;
+      if (AppState.currentState === "active") return true;
+      requestPlayback(false);
+      onPlaybackActivityChange?.(false);
+      return false;
+    };
     setLoading(true);
     setError(false);
     void Promise.resolve()
@@ -166,7 +174,7 @@ function InlineAudio(
         if (!isCurrentRequest()) return;
         if (!status.isLoaded || status.error) {
           const uri = await props.resolveUri();
-          if (!isCurrentRequest() || AppState.currentState !== "active") return;
+          if (!canStillPlay()) return;
           if (!uri) {
             requestPlayback(false);
             onPlaybackActivityChange?.(false);
@@ -177,9 +185,9 @@ function InlineAudio(
         } else if (status.didJustFinish || status.currentTime >= status.duration) {
           await player.seekTo(0);
         }
-        if (!isCurrentRequest() || AppState.currentState !== "active") return;
+        if (!canStillPlay()) return;
         await activateAudioSession(token);
-        if (isCurrentRequest() && AppState.currentState === "active") player.play();
+        if (canStillPlay()) player.play();
       })
       .catch(() => {
         if (isCurrentRequest()) {

@@ -3803,7 +3803,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             yield* clearNativeQueue(turn);
             yield* request({ type: "abort" }).pipe(
-              Effect.tapError(() => Effect.sync(() => (turn.interrupted = false))),
+              Effect.tapError(() =>
+                // Only a live Pi that refused or missed the abort keeps the turn running.
+                Effect.gen(function* () {
+                  if (yield* connection.transportDown) return;
+                  yield* sessionEventPermit.withPermits(1)(
+                    Effect.sync(() => {
+                      turn.interrupted = false;
+                    }),
+                  );
+                }),
+              ),
             );
           },
           (effect, interruptInput) =>

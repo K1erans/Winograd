@@ -101,6 +101,8 @@ export interface PiRpcConnection {
   ) => Effect.Effect<unknown, PiRpcError | PiRpcTimeoutError>;
   readonly events: Queue.Queue<PiRpcRecord, PiRpcError>;
   readonly exited: Effect.Effect<number, PiRpcError>;
+  /** True once the transport failed; set before pending requests fail with its error. */
+  readonly transportDown: Effect.Effect<boolean>;
   readonly terminate: Effect.Effect<void>;
 }
 
@@ -473,6 +475,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     request,
     events,
     exited: Deferred.await(exitDeferred),
+    transportDown: Deferred.isDone(transportDown),
     terminate: failTransport(
       new PiRpcError({ operation: "terminate", detail: "pi process was stopped" }),
     ).pipe(Effect.andThen(terminateProcess), Effect.ignore, Effect.uninterruptible),

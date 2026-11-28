@@ -7855,6 +7855,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     );
                   }),
                 ),
+                // Steer and Stop wait on this; an interrupted or defective retry must still release them.
+                Effect.ensuring(Deferred.succeed(pending, undefined)),
                 Effect.forkIn(scope, { startImmediately: true }),
               );
               return true;

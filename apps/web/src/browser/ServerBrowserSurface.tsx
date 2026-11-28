@@ -392,6 +392,10 @@ export function ServerBrowserSurface(props: {
     if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearPageOverlays = () => {
+      setFileChooser(null);
+      setSelectMenu(null);
+    };
     const clearNoFrameTimer = () => {
       if (noFrameTimer !== null) clearTimeout(noFrameTimer);
       noFrameTimer = null;
@@ -450,7 +454,7 @@ export function ServerBrowserSurface(props: {
             setPassword("");
           }
           if (next.controller !== "you") {
-            setSelectMenu(null);
+            clearPageOverlays();
             clearInput();
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
@@ -467,7 +471,8 @@ export function ServerBrowserSurface(props: {
               }, NO_FRAME_TIMEOUT_MS);
             return;
           }
-          setFileChooser(null);
+          clearPageOverlays();
+          setAgentCursor(null);
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -481,6 +486,7 @@ export function ServerBrowserSurface(props: {
             setAccessDenied(true);
             return;
           }
+          if (refreshTimer !== null) clearTimeout(refreshTimer);
           refreshTimer = setTimeout(
             () => refreshPreviewStreamAccess(environmentId),
             refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
@@ -495,6 +501,8 @@ export function ServerBrowserSurface(props: {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
+      hasFrameRef.current = false;
+      setFramesStalled(false);
       controlRef.current = null;
       setControl(null);
       controlChanged(null);

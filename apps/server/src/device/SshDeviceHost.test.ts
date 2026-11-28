@@ -163,6 +163,9 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect(forwards).toBe(0);
     expect(modes.at(-1)).toBe("stop-agent");
     expect(yield* host.current).toBeNull();
+    // A failed agent activation leaves later hub-only connections without agent tools.
+    yield* host.ensureReady(() => Effect.void);
+    expect(modes.at(-1)).toBe("start");
     rejectConfig = false;
     yield* host.ensureAgentReady(() => Effect.void);
     yield* host.platformAvailability("ios");
@@ -482,6 +485,109 @@ it.effect(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestClock.layer())),
     ),
+);
+
+it.effect("a failed reconnect attempt keeps the connection made while it reported failure", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const reportingFailure = yield* Deferred.make<void>();
+    const releaseFailure = yield* Deferred.make<void>();
+    let forwards = 0;
+    let failForwards = false;
+    let hubAnswers = true;
+    const statuses: string[] = [];
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+        const forwarding = command.args.includes("-L");
+        if (forwarding && failForwards)
+          return yield* PlatformError.systemError({
+            _tag: "AlreadyExists",
+            module: "ChildProcess",
+            method: "spawn",
+            description: "Port already bound",
+          });
+        if (forwarding) {
+          forwards++;
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              forwards--;
+            }),
+          );
+        }
+        const output = JSON.stringify({
+          nodePath: "/node",
+          platforms: [{ platform: "ios", available: true }],
+          hubPort: 1234,
+          hubToken: "hub-token",
+          helpers: { serveSimAxSettings: null, serveSimCli: null },
+        });
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(new TextEncoder().encode(output)),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: forwarding ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          isRunning: Effect.succeed(forwarding),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+      }),
+    );
+    const host = yield* SshDeviceHost.make(
+      { kind: "ssh", id: "test", label: "Test", target: "test.example" },
+      undefined,
+      (status) =>
+        Effect.sync(() => statuses.push(status)).pipe(
+          Effect.andThen(
+            status === "failed" && statuses.filter((s) => s === "failed").length === 1
+              ? Deferred.succeed(reportingFailure, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFailure)),
+                )
+              : Effect.void,
+          ),
+        ),
+    ).pipe(
+      Effect.provide(Layer.mergeAll(ServerConfig.layerTest(home, home), Net.layer)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response("ok", { status: hubAnswers ? 200 : 503 }),
+            ),
+          ),
+        ),
+      ),
+    );
+    yield* host.ensureReady(() => Effect.void);
+    hubAnswers = false;
+    failForwards = true;
+    yield* TestClock.adjust("1 minute");
+    yield* Deferred.await(reportingFailure);
+    expect(forwards).toBe(0);
+
+    hubAnswers = true;
+    failForwards = false;
+    yield* host.ensureReady(() => Effect.void);
+    expect(forwards).toBe(1);
+    yield* Deferred.succeed(releaseFailure, undefined);
+    yield* TestClock.adjust("1 minute");
+    expect(forwards).toBe(1);
+    expect(yield* host.current).not.toBeNull();
+    expect(statuses.at(-1)).toBe("ready");
+    yield* host.stop;
+    expect(forwards).toBe(0);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, TestClock.layer())),
+  ),
 );
 
 it.effect.each([

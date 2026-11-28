@@ -1837,6 +1837,38 @@ it.effect("signals that race for the waits on one channel each wake one of them"
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a cancelled run's cleanup that broke before it began is tried again", () =>
+  Effect.gen(function* () {
+    const broken = yield* Ref.make(false);
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (made) => ({
+        ...made,
+        steps: (runId: string) =>
+          Effect.flatMap(Ref.getAndSet(broken, false), (fail) =>
+            fail ? Effect.die("database is locked") : made.steps(runId),
+          ),
+      })),
+    );
+    const { boot, counts, clock } = yield* harness(store);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const held = yield* workflows.start("owned", { mode: "hold" }, { idempotencyKey: "h" });
+        yield* workflows.waitFor(held.runId, status("waiting"));
+        yield* clock.close;
+        yield* Ref.set(broken, true);
+        yield* Effect.exit(workflows.cancel(held.runId, "not needed"));
+        assert.isUndefined((yield* Ref.get(counts))["end:hold:cancelled:not needed"]);
+
+        yield* workflows.sweep;
+        assert.equal((yield* Ref.get(counts))["end:hold:cancelled:not needed"], 1);
+        yield* clock.open;
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "onEnd runs once however the run ends, and a cancelled run's is tried until it works",
   () =>

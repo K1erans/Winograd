@@ -1464,6 +1464,12 @@ export function createDeviceStreamClient(
       controller?.abort();
       controller = null;
       closePeer();
+      if (mjpeg) {
+        mjpeg = false;
+        releaseImage?.();
+        releaseImage = null;
+        events.onCanvasVideo?.();
+      }
       // The main feed it replaces must not time out, or fall back, under the new owner.
       mjpegIfWebRtcStalls = false;
       clearFrameTimer();

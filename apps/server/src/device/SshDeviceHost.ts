@@ -525,16 +525,31 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       while (true) {
         if (stopped || connectionScope !== scope) return;
         yield* Effect.sleep(delay);
+        // Re-arm the sentinel under the lock so a connection made meanwhile stays current.
         const result = yield* lock
           .withPermit(
-            Effect.suspend(() => (stopped || ready ? Effect.void : connect().pipe(Effect.asVoid))),
+            Effect.suspend(() =>
+              stopped || connectionScope !== scope
+                ? Effect.void
+                : connect().pipe(
+                    Effect.asVoid,
+                    Effect.tapError(() =>
+                      Effect.sync(() => {
+                        connectionScope = scope;
+                      }),
+                    ),
+                  ),
+            ),
           )
           .pipe(Effect.result);
         if (result._tag === "Success") return;
         yield* onStatus("failed", result.failure.message);
-        if (connectionScope && connectionScope !== scope)
-          yield* Scope.close(connectionScope, Exit.void);
-        connectionScope = scope;
+        // A connection made while that was reported must not be left looking failed.
+        yield* lock.withPermit(
+          Effect.suspend(() =>
+            !stopped && connectionScope !== scope && ready ? onStatus("ready") : Effect.void,
+          ),
+        );
         delay = Math.min(delay * 2, 30000);
       }
     }).pipe(Effect.forkIn(parentScope));
@@ -612,8 +627,10 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               const failedScope = connectionScope;
               connectionScope = null;
               if (failedScope) yield* Scope.close(failedScope, Exit.void);
-              if (enabled)
+              if (enabled) {
+                wantsAgent = false;
                 yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);
+              }
             }),
           ),
         );

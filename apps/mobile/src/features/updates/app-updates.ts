@@ -41,17 +41,25 @@ export interface AppUpdateEnvironment {
   /** Re-check background state after flushing; exclude app-initiated handoffs such as image pickers. */
   readonly isSafeToRestartInBackground: () => Promise<boolean>;
   /** includeCurrent covers module-load backgrounding; omit after failure to prevent tight same-session retries. */
-  readonly onNextBackground: (apply: () => void, includeCurrent: boolean) => void;
-  readonly onForegroundStay: (apply: () => void) => void;
+  readonly onNextBackground: (apply: () => void, includeCurrent: boolean) => () => void;
+  readonly onForegroundStay: (apply: () => void) => () => void;
 }
 
 export interface AppUpdateDeferral {
   pendingInstall: boolean;
   installInProgress: boolean;
+  /** Cancels the background and foreground-stay triggers armed for the pending install. */
+  cancelTriggers: () => void;
 }
 
 export function createAppUpdateDeferral(): AppUpdateDeferral {
-  return { pendingInstall: false, installInProgress: false };
+  return { pendingInstall: false, installInProgress: false, cancelTriggers: () => {} };
+}
+
+function dropPendingAppUpdateInstall(deferral: AppUpdateDeferral): void {
+  deferral.pendingInstall = false;
+  deferral.cancelTriggers();
+  deferral.cancelTriggers = () => {};
 }
 
 const appUpdateDeferral = createAppUpdateDeferral();
@@ -313,7 +321,7 @@ async function installPendingAppUpdate(
 ): Promise<void> {
   const outcome = await installAppUpdate(client, environment, deferral, options, true);
   if (outcome === "restart-failed") {
-    deferral.pendingInstall = false;
+    dropPendingAppUpdateInstall(deferral);
   }
 }
 
@@ -324,10 +332,20 @@ function armDeferredAppUpdateInstall(
 ): void {
   if (deferral.pendingInstall) return;
   deferral.pendingInstall = true;
-  scheduleDeferredAppUpdateInstall(client, environment, deferral, true);
-  environment.onForegroundStay(() => {
+  let cancelBackground: () => void;
+  const waitForBackground = (includeCurrent: boolean) => {
+    cancelBackground = environment.onNextBackground(() => {
+      void applyDeferredAppUpdateInstall(client, environment, deferral, waitForBackground);
+    }, includeCurrent);
+  };
+  waitForBackground(true);
+  const cancelForegroundStay = environment.onForegroundStay(() => {
     void promptDeferredAppUpdateInstall(client, environment, deferral);
   });
+  deferral.cancelTriggers = () => {
+    cancelBackground();
+    cancelForegroundStay();
+  };
 }
 
 async function promptDeferredAppUpdateInstall(
@@ -343,21 +361,11 @@ async function promptDeferredAppUpdateInstall(
   await installPendingAppUpdate(client, environment, deferral, {});
 }
 
-function scheduleDeferredAppUpdateInstall(
-  client: AppUpdateClient,
-  environment: AppUpdateEnvironment,
-  deferral: AppUpdateDeferral,
-  includeCurrent: boolean,
-): void {
-  environment.onNextBackground(() => {
-    void applyDeferredAppUpdateInstall(client, environment, deferral);
-  }, includeCurrent);
-}
-
 async function applyDeferredAppUpdateInstall(
   client: AppUpdateClient,
   environment: AppUpdateEnvironment,
   deferral: AppUpdateDeferral,
+  waitForBackground: (includeCurrent: boolean) => void,
 ): Promise<void> {
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   deferral.installInProgress = true;
@@ -369,14 +377,14 @@ async function applyDeferredAppUpdateInstall(
     }
     deferral.installInProgress = false;
     // Wait for a fresh background transition after failure to avoid same-session retry loops.
-    scheduleDeferredAppUpdateInstall(client, environment, deferral, false);
+    waitForBackground(false);
     return;
   }
   const reloaded = await settlePromise(() => client.reloadAsync());
   if (reloaded._tag === "Failure") {
     reportUpdateFailure(reloaded, m(msg("Downloaded, but could not restart the app.")), undefined);
     deferral.installInProgress = false;
-    deferral.pendingInstall = false;
+    dropPendingAppUpdateInstall(deferral);
   }
 }
 
@@ -416,7 +424,7 @@ async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
   return AppState.currentState === "background";
 }
 
-function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): void {
+function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): () => void {
   const subscription = AppState.addEventListener("change", (state) => {
     if (state !== "background") return;
     subscription.remove();
@@ -426,12 +434,13 @@ function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): vo
     subscription.remove();
     apply();
   }
+  return () => subscription.remove();
 }
 
 const DEFERRED_INSTALL_PROMPT_AFTER_MS = 30 * 60 * 1000;
 
 /** iOS inactive blips, including the app switcher, leave this timer running. */
-function defaultOnForegroundStay(apply: () => void): void {
+function defaultOnForegroundStay(apply: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const arm = () => {
     timer ??= setTimeout(() => {
@@ -449,6 +458,10 @@ function defaultOnForegroundStay(apply: () => void): void {
     else if (state === "background") disarm();
   });
   if (AppState.currentState === "active") arm();
+  return () => {
+    disarm();
+    subscription.remove();
+  };
 }
 
 const defaultAppUpdateEnvironment: AppUpdateEnvironment = {

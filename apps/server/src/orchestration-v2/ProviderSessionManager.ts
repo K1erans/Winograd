@@ -1789,32 +1789,47 @@ export const layerWithOptions = (
         options?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
-        const current = yield* Ref.get(sessions);
-        const entry = current.get(key);
-        if (entry === undefined || entry.busyTurns.size > 0) {
+        // Claim the generation before yielding so concurrent callers never share one.
+        const claimed = yield* Ref.modify(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined || entry.busyTurns.size > 0) {
+            return [undefined, current] as const;
+          }
+          const updated = new Map(current);
+          updated.set(key, {
+            ...entry,
+            idleGeneration: entry.idleGeneration + 1,
+            idleFiber: null,
+            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+          });
+          return [entry, updated] as const;
+        });
+        if (claimed === undefined) {
           return;
         }
 
-        yield* cancelIdleFiber(entry.idleFiber);
-        const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        yield* cancelIdleFiber(claimed.idleFiber);
+        const generation = claimed.idleGeneration + 1;
+        const idleFiber = yield* Effect.sleep(
+          Duration.millis(idleTimeoutFor(claimed.runtime)),
+        ).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
-        yield* Ref.update(sessions, (latest) => {
+        const stored = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-            return latest;
+          if (
+            latestEntry?.runtime !== claimed.runtime ||
+            latestEntry.busyTurns.size > 0 ||
+            latestEntry.idleGeneration !== generation
+          ) {
+            return [false, latest] as const;
           }
           const updated = new Map(latest);
-          updated.set(key, {
-            ...latestEntry,
-            idleGeneration: generation,
-            idleFiber,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
-          });
-          return updated;
+          updated.set(key, { ...latestEntry, idleFiber });
+          return [true, updated] as const;
         });
+        if (!stored) yield* Fiber.interrupt(idleFiber);
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
@@ -1853,6 +1868,7 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        readonly replacedMcpCredential: { readonly previous: string | undefined } | undefined;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
@@ -1870,12 +1886,21 @@ export const layerWithOptions = (
           loadedProviderThreadKeyByThread.delete(input.threadId);
           const linkedEnvironmentsByThread = new Map(entry.linkedEnvironmentsByThread);
           linkedEnvironmentsByThread.delete(input.threadId);
+          // A stale record of the undone attach would shield the credential from revocation
+          // when its real holder releases, so the record it replaced comes back.
+          const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
+          const replaced = input.replacedMcpCredential;
+          if (replaced !== undefined) {
+            if (replaced.previous === undefined) mcpCredentialIdByThread.delete(input.threadId);
+            else mcpCredentialIdByThread.set(input.threadId, replaced.previous);
+          }
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
             attachedThreadIds,
             loadedProviderThreadKeyByThread,
             linkedEnvironmentsByThread,
+            mcpCredentialIdByThread,
           });
           return updated;
         });
@@ -1959,6 +1984,7 @@ export const layerWithOptions = (
         Effect.suspend(() => {
           let attachedTo: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
           let preparedForCleanup: PreparedMcpCredential | undefined;
+          let replacedMcpCredential: { readonly previous: string | undefined } | undefined;
           let reservationDropped = false;
           const dropReservation = () => {
             if (!reservationDropped && preparedForCleanup?.mcpCredentialId !== undefined) {
@@ -1983,6 +2009,7 @@ export const layerWithOptions = (
                   const entry = current.get(key);
                   if (entry === undefined) return current;
                   const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
+                  replacedMcpCredential = { previous: mcpCredentialIdByThread.get(input.threadId) };
                   mcpCredentialIdByThread.set(input.threadId, mcpCredentialId);
                   const updated = new Map(current);
                   updated.set(key, { ...entry, mcpCredentialIdByThread });
@@ -2006,7 +2033,11 @@ export const layerWithOptions = (
             Effect.onError(() =>
               attachedTo === undefined
                 ? Effect.void
-                : removeThreadAttachment({ ...input, runtime: attachedTo }).pipe(
+                : removeThreadAttachment({
+                    ...input,
+                    runtime: attachedTo,
+                    replacedMcpCredential,
+                  }).pipe(
                     Effect.andThen(
                       Effect.suspend(() => {
                         dropReservation();

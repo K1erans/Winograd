@@ -526,6 +526,63 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     );
   });
 
+  it.effect("re-registers a Live Activity token for an account that switched in mid-request", () => {
+    const arrivals: Array<string> = [];
+    let openFirstRequest: (() => void) | undefined;
+    const firstRequestGate = new Promise<void>((resolve) => {
+      openFirstRequest = resolve;
+    });
+    let markFirstRequestArrived: (() => void) | undefined;
+    const firstRequestArrived = new Promise<void>((resolve) => {
+      markFirstRequestArrived = resolve;
+    });
+    vi.stubGlobal("fetch", async (request: RequestInfo | URL) => {
+      const url = request instanceof Request ? request.url : String(request);
+      if (url.endsWith("/v1/client/dpop-token")) {
+        return Response.json({
+          access_token: "relay-dpop-token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "DPoP",
+          expires_in: 300,
+          scope: "mobile:registration",
+        });
+      }
+      if (url.endsWith("/v1/mobile/live-activities")) {
+        arrivals.push(url);
+        if (arrivals.length === 1) {
+          markFirstRequestArrived?.();
+          await firstRequestGate;
+        }
+      }
+      return Response.json({ ok: true });
+    });
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
+    const activity = {
+      getId: () => "activity-1",
+      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+      addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
+    };
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      const userARegistration = yield* Effect.forkChild(
+        registerLiveActivityPushToken({ activity: activity as never }),
+      );
+      yield* Effect.promise(() => firstRequestArrived);
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-b"), "user-b");
+      backgroundRuntime.pending.length = 0;
+      openFirstRequest?.();
+      yield* Fiber.join(userARegistration);
+
+      expect(yield* registerLiveActivityPushToken({ activity: activity as never })).toBe(true);
+      expect(arrivals).toHaveLength(2);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
   it.effect("still registers the active card when ended-card cleanup throws", () => {
     const registrations: unknown[] = [];
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -884,9 +941,9 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       yield* Effect.promise(() => lookupStarted);
       const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
       listener({ type: "android", data: "rotated-fcm-token" } as never);
-      yield* runBackgroundOperations();
       resolveStaleLookup({ type: "android", data: "fcm-token" });
       yield* Fiber.join(staleRefresh);
+      yield* runBackgroundOperations();
       vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValueOnce(
         new Error("SERVICE_NOT_AVAILABLE"),
       );
@@ -1009,6 +1066,44 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       expect(getAgentAwarenessRegistrationStatus()).toBe("failed");
       expect(saveAgentAwarenessRegistrationRecord).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerRelayTest));
+  });
+
+  it.effect("keeps a requested preference when a registration runs before it is saved", () => {
+    const registrations: Array<{
+      readonly preferences: { readonly liveActivitiesEnabled: boolean };
+    }> = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/v1/client/dpop-token")) {
+        return Response.json({
+          access_token: "relay-dpop-token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "DPoP",
+          expires_in: 300,
+          scope: "mobile:registration",
+        });
+      }
+      if (request.url.endsWith("/v1/mobile/devices")) {
+        registrations.push(await request.json());
+      }
+      return Response.json({ ok: true });
+    });
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      yield* updateAgentAwarenessRegistrationPreferences({ liveActivitiesEnabled: true });
+      // The stored preference is still false until the settings flow saves it.
+      yield* refreshAgentAwarenessRegistration();
+
+      expect(registrations.at(-1)).toMatchObject({
+        preferences: { liveActivitiesEnabled: true },
+      });
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+      Effect.provide(layerRelayTest),
+    );
   });
 
   it.effect(

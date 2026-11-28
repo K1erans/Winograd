@@ -2,7 +2,6 @@ import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -147,7 +146,7 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
     message,
     ...(detail.length > 0 ? { detail } : {}),
   });
-  const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
+  const wasQuitting = yield* state.beginQuit;
   if (!wasQuitting) {
     yield* electronDialog.showErrorBox(
       m(msg("Winograd failed to start")),
@@ -189,7 +188,7 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
     Stream.runForEach(
       Effect.fnUntraced(function* (snapshot) {
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
-        if (flags === startedWith || (yield* Ref.get(state.quitting))) return;
+        if (flags === startedWith || (yield* state.isQuitting)) return;
         startedWith = flags;
         yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
         yield* backend.stop();
@@ -287,7 +286,7 @@ const startLocalBackend = Effect.gen(function* () {
     );
   }
 
-  if (yield* Ref.get(state.quitting)) {
+  if (yield* state.isQuitting) {
     return false;
   }
   if (settings.wslOnly === true && settings.wslBackendEnabled === true) {
@@ -317,7 +316,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
   );
-  if (settings.localEnvironmentEnabled && (!backendStarted || (yield* Ref.get(state.quitting)))) {
+  if (settings.localEnvironmentEnabled && (!backendStarted || (yield* state.isQuitting))) {
     return;
   }
 
@@ -338,7 +337,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   if (!settings.localEnvironmentEnabled) {
     // The backend config refreshes the launcher when the local environment runs; an update may move the app.
     yield* DesktopCliShim.install;
-    if (!(yield* Ref.get(state.quitting))) {
+    if (!(yield* state.isQuitting)) {
       yield* desktopWindow.createMainIfBackendReady;
     }
     // `t3 <dir>` still reaches the renderer, which opens it on this machine's connected service.

@@ -184,7 +184,7 @@ export const listen: Effect.Effect<
   | FileSystem.FileSystem
   | Scope.Scope
 > = Effect.gen(function* () {
-  const { primaryBackendStartup, quitting } = yield* DesktopState.DesktopState;
+  const { primaryBackendStartup, isQuitting } = yield* DesktopState.DesktopState;
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
@@ -279,7 +279,7 @@ export const listen: Effect.Effect<
 
   const show = Effect.fn("desktop.startupRecovery.show")(
     function* () {
-      if (yield* Ref.get(quitting)) return;
+      if (yield* isQuitting) return;
       // A visible boot shell still needs recovery if the backend has never started.
       const main = yield* electronWindow.main;
       if (
@@ -324,11 +324,15 @@ export const listen: Effect.Effect<
         if (!window.isDestroyed()) window.show();
       });
       window.once("closed", () => {
+        // close() forgets the window before it closes, so a replacement may already be tracked.
         runFork(
-          Ref.set(windowRef, Option.none()).pipe(Effect.andThen(Ref.set(renderedHtmlRef, ""))),
+          Ref.update(windowRef, (current) =>
+            Option.contains(current, window) ? Option.none() : current,
+          ),
         );
       });
       yield* Ref.set(windowRef, Option.some(window));
+      yield* Ref.set(renderedHtmlRef, "");
       yield* render;
       yield* logInfo("startup recovery window shown");
     },

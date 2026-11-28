@@ -187,6 +187,8 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   let appDisplayModes: ReadonlyArray<string> | undefined;
   let nextHostRequestId = 0;
   const hostRequests = new Map<string, () => void>();
+  let teardown: Promise<void> | undefined;
+  let endTeardown: (() => void) | undefined;
 
   const post = (message: unknown) => {
     if (!disposed) options.post(message);
@@ -467,29 +469,30 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       }
     },
     teardown: () =>
-      new Promise<void>((resolve) => {
+      (teardown ??= new Promise<void>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const finish = () => {
+        const id = `t3-host-${nextHostRequestId++}`;
+        endTeardown = () => {
           clearTimeout(timer);
+          hostRequests.delete(id);
+          endTeardown = undefined;
           disposed = true;
           resolve();
         };
         // Before initialization the app has nothing to save and may not be
         // listening; the spec only asks for teardown after it.
         if (disposed || !initialized) {
-          finish();
+          endTeardown();
           return;
         }
-        const id = `t3-host-${nextHostRequestId++}`;
-        hostRequests.set(id, finish);
-        timer = setTimeout(() => {
-          hostRequests.delete(id);
-          finish();
-        }, TEARDOWN_TIMEOUT_MS);
+        hostRequests.set(id, endTeardown);
+        timer = setTimeout(endTeardown, TEARDOWN_TIMEOUT_MS);
         post({ jsonrpc: "2.0", id, method: "ui/resource-teardown", params: {} });
-      }),
+      })),
     dispose: () => {
       disposed = true;
+      // A disposed host drops the app's reply, so nothing else would end the wait.
+      endTeardown?.();
     },
   };
   return hostHandle;

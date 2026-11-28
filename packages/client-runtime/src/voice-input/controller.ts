@@ -716,6 +716,8 @@ export class VoiceInputController {
   }
 
   private async releaseResources(): Promise<void> {
+    // A start that lands while this awaits waits for the release instead of refusing.
+    if (this.sessionToken) this.sessionToken.abandoned = true;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);

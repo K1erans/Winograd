@@ -808,6 +808,7 @@ export class GhosttyTerminalSurface {
     this.scrollbarDirty = true;
     if (!visible) {
       this.linkActivationRequestId += 1;
+      this.touchScroll = null;
       this.clearHoveredLink();
       this.linkRowStability = [];
       this.cancelRender();
@@ -1795,18 +1796,22 @@ export class GhosttyTerminalSurface {
       }
       return;
     }
-    if (this.canvas.hasPointerCapture(event.pointerId)) {
-      this.canvas.releasePointerCapture(event.pointerId);
-    }
+    // Only a primary press captures the pointer here; a cancel reports no button.
+    const selecting = this.canvas.hasPointerCapture(event.pointerId);
+    if (selecting) this.canvas.releasePointerCapture(event.pointerId);
     if (event.button === 1 && isMiddleClickPastePlatform()) {
       event.preventDefault();
       return;
     }
-    if (!isTerminalPrimaryPress(event)) return;
+    if (event.type === "pointercancel" ? !selecting : !isTerminalPrimaryPress(event)) return;
     if (!this.selectionMoved && this.selectionMode === "cell") {
       this.clearSelection();
     }
     this.options.onSelectionChange();
+  };
+
+  private readonly onLostPointerCapture = (event: PointerEvent) => {
+    if (this.touchScroll?.pointerId === event.pointerId) this.touchScroll = null;
   };
 
   private readonly onWheel = (event: WheelEvent) => {
@@ -1942,6 +1947,7 @@ export class GhosttyTerminalSurface {
     this.canvas.addEventListener("pointerleave", this.onPointerLeave);
     this.canvas.addEventListener("pointerup", this.onPointerUp);
     this.canvas.addEventListener("pointercancel", this.onPointerUp);
+    this.canvas.addEventListener("lostpointercapture", this.onLostPointerCapture);
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     this.canvas.addEventListener("mousedown", this.onMouseDown);
     this.canvas.addEventListener("mouseup", this.onMouseUp);
@@ -1972,6 +1978,7 @@ export class GhosttyTerminalSurface {
     this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerUp);
+    this.canvas.removeEventListener("lostpointercapture", this.onLostPointerCapture);
     this.canvas.removeEventListener("wheel", this.onWheel);
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     this.canvas.removeEventListener("mouseup", this.onMouseUp);

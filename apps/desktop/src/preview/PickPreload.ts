@@ -854,7 +854,8 @@ function startAnnotation(
     voicePreview.hidden = !state.preview;
     if (phaseChanged || submissionChanged || previewChanged || state.draft) updateStatus();
     if (pendingVoiceSubmission !== null) {
-      if (state.phase === "recording") sendVoice("stop");
+      // submitAnnotation already asked if recording had begun; level ticks repeat the phase.
+      if (phaseChanged && state.phase === "recording") sendVoice("stop");
       if (state.phase === "error") pendingVoiceSubmission = null;
       if (state.phase === "idle") {
         const submission = pendingVoiceSubmission;
@@ -1747,6 +1748,8 @@ function startAnnotation(
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
+    // pointerup finishes a drag with the tool that started it.
+    if (dragStart !== null) return;
     if (event.key === "v") tool = "select";
     else if (event.key === "r") tool = "marquee";
     else if (event.key === "d") tool = "draw";

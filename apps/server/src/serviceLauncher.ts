@@ -1171,8 +1171,10 @@ export class Launcher {
     this.#timer = setInterval(
       () =>
         this.#enqueue(async () => {
-          if (this.#child !== null || this.#stopping) return;
-          if ((await this.#serviceStartDiskSpaceBlocker()) !== undefined) return;
+          if (this.#child !== null || this.#stopRequested) return;
+          const blocked = (await this.#serviceStartDiskSpaceBlocker()) !== undefined;
+          // A stop during the probe must not start the retry it was waiting on.
+          if (blocked || this.#stopRequested) return;
           this.#clearTimer();
           await this.#claimServing();
           await retry();

@@ -104,7 +104,6 @@ let widgetSnapshotReads = 0;
 let androidDeviceReplayedAt: number | null = null;
 let lastNativePushToken: string | null = null;
 let registeredWithPushToken = false;
-let nativePushTokenRotations = 0;
 let pushTokenSubscription: { remove: () => void } | null = null;
 let appStateSubscription: { remove: () => void } | null = null;
 
@@ -154,20 +153,15 @@ let pendingDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   readonly context: string;
 } | null = null;
+// Every device registration (queued, refresh, preference change) sends a full payload, so
+// they run one at a time; otherwise an older payload can land last and overwrite a newer one.
+let deviceRegistrationLock = Semaphore.makeUnsafe(1);
+// Preference changes reach the relay before they are saved locally; registrations in that
+// window must send the requested value, not the stale stored one.
+let requestedPreferences: Partial<Preferences> = {};
 
 interface DeviceRegistrationInput {
   readonly observedPushToken?: string;
-}
-
-interface RegisterDeviceInput extends DeviceRegistrationInput {
-  readonly preferencesOverride?: Partial<Preferences>;
-}
-
-function mergeAgentAwarenessRegistrationPreferences(
-  stored: Preferences,
-  override: Partial<Preferences> | undefined,
-): Preferences {
-  return { ...stored, ...override };
 }
 
 function readRelayConfig(): { readonly url: string } | null {
@@ -312,14 +306,12 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
         : true);
     if (observedPushToken) {
       lastNativePushToken = observedPushToken;
-      nativePushTokenRotations++;
       return {
         notificationsEnabled: alertsEnabled,
         pushToken: observedPushToken,
         notificationPermissionGranted: permissions.granted,
       };
     }
-    const rotationsBeforeLookup = nativePushTokenRotations;
     const token = yield* Effect.tryPromise({
       try: () => Notifications.getDevicePushTokenAsync(),
       catch: (cause) =>
@@ -339,8 +331,7 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
       token?.type === Platform.OS && typeof token.data === "string" && token.data.trim().length > 0
         ? token.data.trim()
         : null;
-    // A rotation observed while this lookup ran is newer than what the lookup returned.
-    if (lookedUpPushToken && rotationsBeforeLookup === nativePushTokenRotations) {
+    if (lookedUpPushToken) {
       lastNativePushToken = lookedUpPushToken;
     }
     const pushToken = lastNativePushToken;
@@ -693,9 +684,12 @@ function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: stri
   startPendingDeviceRegistration();
 }
 
-const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* (
-  input: RegisterDeviceInput = {},
-  expectedGeneration = deviceRegistrationGeneration,
+const registerDevice = (input: DeviceRegistrationInput, expectedGeneration: number) =>
+  deviceRegistrationLock.withPermit(registerDeviceNow(input, expectedGeneration));
+
+const registerDeviceNow = Effect.fn("remoteRegistration.registerDevice")(function* (
+  input: DeviceRegistrationInput,
+  expectedGeneration: number,
 ): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   if (!canRegisterPushNotifications()) {
     return;
@@ -723,10 +717,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
       ),
     ),
   ]);
-  const preferences = mergeAgentAwarenessRegistrationPreferences(
-    storedPreferences,
-    input.preferencesOverride,
-  );
+  const preferences: Preferences = { ...storedPreferences, ...requestedPreferences };
   if (expectedGeneration !== deviceRegistrationGeneration) return;
   if (relayTokenProvider && relayTokenProviderIdentity) {
     configureAndroidAgentNotifications(
@@ -735,7 +726,7 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
       preferences.liveActivitiesEnabled !== false,
     );
   }
-  const pushTokenRegistration = yield* nativePushTokenRegistration(input?.observedPushToken);
+  const pushTokenRegistration = yield* nativePushTokenRegistration(input.observedPushToken);
   const bundleId =
     Platform.OS === "android"
       ? Constants.expoConfig?.android?.package?.trim()
@@ -844,7 +835,7 @@ export function refreshAgentAwarenessRegistration(): Effect.Effect<
 > {
   return Effect.suspend(() => {
     const generation = deviceRegistrationGeneration;
-    return registerDevice(undefined, generation).pipe(
+    return registerDevice({}, generation).pipe(
       Effect.catch((error) =>
         Effect.sync(() => {
           if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
@@ -862,7 +853,8 @@ export function updateAgentAwarenessRegistrationPreferences(
 ): Effect.Effect<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   return Effect.suspend(() => {
     const generation = deviceRegistrationGeneration;
-    return registerDevice({ preferencesOverride }, generation).pipe(
+    requestedPreferences = { ...requestedPreferences, ...preferencesOverride };
+    return registerDevice({}, generation).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
           if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
@@ -889,11 +881,12 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   deviceRegistrationGeneration++;
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
+  deviceRegistrationLock = Semaphore.makeUnsafe(1);
+  requestedPreferences = {};
   registrationStatus = "unknown";
   registeredWithPushToken = false;
   androidDeviceReplayedAt = null;
   lastNativePushToken = null;
-  nativePushTokenRotations = 0;
   registrationStatusListeners.clear();
   registeredActivityPushTokens.clear();
   activityPushTokenLocks.clear();
@@ -981,6 +974,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
 )(function* (input: {
   readonly activityPushToken: string;
 }): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  const generation = deviceRegistrationGeneration;
   const acceptedAt = registeredActivityPushTokens.get(input.activityPushToken);
   if (
     acceptedAt !== undefined &&
@@ -1002,7 +996,9 @@ const registerLiveActivityPushTokenValue = Effect.fn(
     deviceId,
     activityPushToken: input.activityPushToken,
   });
-  if (registered) {
+  // An account switch clears accepted tokens; a registration that finishes after it was made
+  // for the previous account and must not stop the new account from registering this token.
+  if (registered && generation === deviceRegistrationGeneration) {
     registeredActivityPushTokens.set(input.activityPushToken, yield* Clock.currentTimeMillis);
   }
   return registered;

@@ -227,14 +227,14 @@ describe("GhosttyTerminalSurface visibility", () => {
           }),
         );
       },
-      touch(type: string, clientY: number, pointerId = 2) {
+      touch(type: string, clientY: number, pointerId = 2, isPrimary = true) {
         canvas.dispatchEvent(
           Object.assign(new Event(type, { cancelable: true }), {
             clientX: 40,
             clientY,
             pointerId,
             pointerType: "touch",
-            isPrimary: pointerId === 2,
+            isPrimary,
             button: 0,
             buttons: type === "pointerup" ? 0 : 1,
             shiftKey: false,
@@ -759,6 +759,43 @@ describe("GhosttyTerminalSurface visibility", () => {
     );
     await Promise.resolve();
     expect(onLinkActivate.mock.calls.map(([text]) => text)).toEqual(opened ? [opened] : []);
+  });
+
+  it("accepts a new touch after one is lost to hiding or a released capture", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("\x1b[?1000h");
+    const tap = (pointerId: number) => {
+      harness.onData.mockClear();
+      harness.touch("pointerdown", 5, pointerId);
+      harness.touch("pointerup", 5, pointerId);
+      return harness.onData.mock.calls.length;
+    };
+
+    harness.touch("pointerdown", 5, 2);
+    surface.setVisible(false);
+    surface.setVisible(true);
+    expect(tap(3)).toBeGreaterThan(0);
+
+    harness.touch("pointerdown", 5, 4);
+    harness.canvas.dispatchEvent(
+      Object.assign(new Event("lostpointercapture"), { pointerId: 4, pointerType: "touch" }),
+    );
+    expect(tap(5)).toBeGreaterThan(0);
+  });
+
+  it("clears a cancelled pen press like a released one", async () => {
+    const harness = createHarness();
+    const onSelectionChange = vi.fn();
+    const surface = await harness.create({ onSelectionChange });
+    surface.write("alpha bravo");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 5, 1);
+    expect(surface.getSelection()).not.toBe("");
+
+    harness.pointer("pointercancel", 5, 0, {}, -1);
+    expect(surface.getSelection()).toBe("");
+    expect(onSelectionChange).toHaveBeenCalled();
   });
 
   it("only requests validation for a stable visible link under the pointer", async () => {

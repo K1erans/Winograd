@@ -1897,6 +1897,8 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             );
             idleFlushWake = { at, fiber };
+            // A batched snapshot can still be ingesting after the consumer closed this.
+            if (idleFlushClosed) yield* closeIdleFlush;
           });
         });
         const closeIdleFlush = Effect.suspend(() => {

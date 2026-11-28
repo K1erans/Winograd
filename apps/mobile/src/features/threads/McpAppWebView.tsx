@@ -111,6 +111,9 @@ export function ThreadMcpApp(props: {
   const [loaded, setLoaded] = useState(false);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
+  const [closed, setClosed] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const [crashed, setCrashed] = useState(false);
   // Equal app content must retain its reference to preserve the live document host.
   // A different app needs a new document even when its asset URL is unchanged,
   // so the WebView key moves on with the document key, not only the URL.
@@ -122,12 +125,14 @@ export function ThreadMcpApp(props: {
     setLoaded(false);
     setNavigatedAway(false);
     setBridgeMissing(false);
+    setClosed(false);
+    setGeneration(0);
+    setCrashed(false);
     setDocumentKeyState((value) => value + 1);
   }
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
 
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
@@ -149,8 +154,6 @@ export function ThreadMcpApp(props: {
   };
   const asset = useAssetUrlState(props.environmentId, resource);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
-  const [generation, setGeneration] = useState(0);
-  const [crashed, setCrashed] = useState(false);
   const restart = () => {
     if (generation > 0) {
       setCrashed(true);

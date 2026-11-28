@@ -1920,12 +1920,16 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           return yield* protocolError("Muse host is unavailable; reopen the session");
         if (broken) {
           yield* Effect.logWarning("Relaunching the Muse host after a failure");
-          yield* launchHost();
-          broken = false;
-          relaunchable = false;
-          thread = undefined;
-          nativeSessionId = undefined;
-          yield* updateSession("ready", null);
+          // Hold the inbox until the host is marked live, so its first failure is not
+          // dropped as a repeat or overwritten by "ready".
+          yield* Effect.gen(function* () {
+            yield* launchHost();
+            broken = false;
+            relaunchable = false;
+            thread = undefined;
+            nativeSessionId = undefined;
+            yield* updateSession("ready", null);
+          }).pipe(eventPermit.withPermits(1));
         }
         if (active)
           return yield* protocolError("Cannot change Muse sessions during an active turn");

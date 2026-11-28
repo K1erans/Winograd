@@ -532,6 +532,25 @@ it("reopens setup after reconnecting during a download and ignores its stale com
   expect(mocks.voice.setup.error).toBeNull();
 });
 
+it("shows a download still running after its setup dialog was closed", async () => {
+  setup({ destination: "env-a" });
+  mocks.modelState = "missing-model";
+  mocks.settings = { speechLanguage: "en" };
+  mocks.models = [catalogModel(mocks.statusModelId, ["en"], true)];
+  mocks.download.mockReturnValue(new Promise<void>(() => {}));
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  await act(() => {
+    void mocks.voice.setup.download();
+  });
+  await act(() => mocks.voice.setup.setOpen(false));
+  expect(mocks.voice.setup).toMatchObject({ open: false, downloading: true });
+
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.setup).toMatchObject({ open: true, downloading: true });
+  expect(mocks.download).toHaveBeenCalledOnce();
+});
+
 function catalogModel(
   id: string,
   languages: readonly string[],

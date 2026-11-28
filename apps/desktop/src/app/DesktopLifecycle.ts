@@ -4,7 +4,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -151,7 +150,7 @@ function handleBeforeQuit(
     void runEffect(
       Effect.gen(function* () {
         const state = yield* DesktopState.DesktopState;
-        yield* Ref.set(state.quitting, true);
+        yield* state.beginQuit;
         yield* logLifecycleInfo("before-quit received");
       }).pipe(Effect.withSpan("desktop.lifecycle.beforeQuit")),
     );
@@ -168,7 +167,7 @@ function handleBeforeQuit(
       const state = yield* DesktopState.DesktopState;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       yield* startWaitingForShutdown(quit);
-      yield* Ref.set(state.quitting, true);
+      yield* state.beginQuit;
       yield* logLifecycleInfo("before-quit received");
       yield* requestDesktopShutdownAndWait(
         electronWindow.destroyAll.pipe(
@@ -200,12 +199,14 @@ function quitFromSignal(
     void runEffect(exitIfShutdownStalled(quit, signal));
     return;
   }
+  // Electron's updater already owns the quit; waiting on our shutdown would cancel it.
+  if (quit.phase === "allowed") return;
   void runEffect(
     Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ signal });
       const electronApp = yield* ElectronApp.ElectronApp;
       const state = yield* DesktopState.DesktopState;
-      const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
+      const wasQuitting = yield* state.beginQuit;
       if (wasQuitting) return;
       yield* startWaitingForShutdown(quit);
       yield* logLifecycleInfo("process signal received", { signal });
@@ -225,7 +226,7 @@ export const make = DesktopLifecycle.of({
     yield* logLifecycleInfo("desktop relaunch requested", { reason });
     yield* Effect.gen(function* () {
       yield* Effect.yieldNow;
-      yield* Ref.set(state.quitting, true);
+      yield* state.beginQuit;
       yield* requestDesktopShutdownAndWait();
       if (environment.isDevelopment) {
         yield* electronApp.exit(75);
@@ -288,7 +289,7 @@ export const make = DesktopLifecycle.of({
       void runEffect(
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
-          if (yield* Ref.get(state.quitting)) return;
+          if (yield* state.isQuitting) return;
           yield* desktopWindow.activate;
         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
       );
@@ -298,7 +299,7 @@ export const make = DesktopLifecycle.of({
         Effect.gen(function* () {
           const app = yield* ElectronApp.ElectronApp;
           const state = yield* DesktopState.DesktopState;
-          if (environment.platform !== "darwin" && !(yield* Ref.get(state.quitting))) {
+          if (environment.platform !== "darwin" && !(yield* state.isQuitting)) {
             yield* app.quit;
           }
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),

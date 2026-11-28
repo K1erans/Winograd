@@ -572,7 +572,7 @@ export async function startBrowserRecording(
     };
     // Electron grants one display-media request at a time; serialize handoff, not recording.
     const grant = queueDisplayMediaGrant(async () => {
-      if (startingLifecycle.cancelledBeforeGrant) {
+      if (startingLifecycle.stopRequestedBeforeGrant) {
         throw new BrowserRecordingStartCancelledError({ tabId });
       }
       startingLifecycle.grantStarted = true;

@@ -736,7 +736,7 @@ describe("DesktopUpdates", () => {
         const result = yield* updates.install;
         assert.isTrue(result.accepted);
         assert.isFalse(result.completed);
-        assert.isFalse(yield* Ref.get(desktopState.quitting));
+        assert.isFalse(yield* desktopState.isQuitting);
 
         const failedState = yield* updates.getState;
         assert.equal(failedState.status, "downloaded");
@@ -892,7 +892,7 @@ describe("DesktopUpdates", () => {
 
         const result = yield* updates.install;
         assert.isTrue(result.accepted);
-        assert.isFalse(yield* Ref.get(desktopState.quitting));
+        assert.isFalse(yield* desktopState.isQuitting);
         assert.deepEqual(harness.installSteps, [
           "closeSshTunnels",
           "quitAndInstall",
@@ -904,6 +904,45 @@ describe("DesktopUpdates", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect("a quit that begins during an install survives the install failing", () =>
+    Effect.gen(function* () {
+      const stopping = yield* Deferred.make<void>();
+      const releaseStop = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        stopBackend: Deferred.succeed(stopping, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseStop)),
+        ),
+        quitAndInstall: Effect.fail(
+          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+            channel: "latest",
+            isSilent: true,
+            isForceRunAfter: true,
+            cause: new Error("installer refused"),
+          }),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const desktopState = yield* DesktopState.DesktopState;
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const installFiber = yield* updates.install.pipe(Effect.forkScoped);
+          yield* Deferred.await(stopping);
+          assert.isFalse(yield* desktopState.beginQuit);
+          yield* Deferred.succeed(releaseStop, undefined);
+
+          assert.equal((yield* Fiber.join(installFiber)).state.errorContext, "install");
+          assert.isTrue(yield* desktopState.isQuitting);
+          assert.notInclude(harness.installSteps, "startBackend");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
 
   it.effect("keeps the disabled primary stopped when quitAndInstall fails", () => {
     const harness = makeHarness({

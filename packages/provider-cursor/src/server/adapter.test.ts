@@ -3743,6 +3743,150 @@ describe("CursorAdapterV2", () => {
       ),
   );
 
+  it.effect("keeps a delta that lands after startup and the status of a Stop that failed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "cursor-v2-late-delta-",
+      });
+      const finished = yield* Deferred.make<void>();
+      // The worker runner builds onDelta before its async protocol log, then runs it.
+      let lateDelta: Effect.Effect<void> | undefined;
+      const instanceId = ProviderInstanceId.make("cursor");
+      const threadId = ThreadId.make("cursor-late-delta-thread");
+      const modelSelection = { instanceId, model: "composer-2.5" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const adapter = yield* makeCursorAdapterV2({
+        instanceId,
+        environment: { HOME: workspace },
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "native-cursor-late-delta",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              send: (input) =>
+                Effect.sync(() => {
+                  lateDelta = input.onDelta!({ type: "text-delta", text: "Late text." }).pipe(
+                    Effect.orDie,
+                  );
+                  return {
+                    agentId: "native-cursor-late-delta",
+                    runId: "native-cursor-late-delta-run",
+                    wait: Deferred.await(finished).pipe(
+                      Effect.as({
+                        id: "native-cursor-late-delta-run",
+                        requestId: "native-request",
+                        status: "finished" as const,
+                        model: { id: "composer-2.5" },
+                        durationMs: 1,
+                      }),
+                    ),
+                    cancel: Effect.fail(
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({
+                        method: "run.cancel",
+                        cause: new Error("worker refused cancel"),
+                      }),
+                    ),
+                  };
+                }),
+            }),
+        }),
+        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+      );
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-late-delta-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn({
+        threadId,
+        providerThread,
+        modelSelection,
+        runtimePolicy,
+        runId: RunId.make("cursor-late-delta-run"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make("cursor-late-delta-attempt"),
+        rootNodeId: NodeId.make("cursor-late-delta-root"),
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make("cursor-late-delta-project"),
+          createdBy: "user",
+          creationSource: "web",
+          title: "Cursor late delta",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        message: {
+          messageId: MessageId.make("cursor-late-delta-message"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Say something.",
+          attachments: [],
+        },
+      });
+      yield* lateDelta!;
+      const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+        driver: CursorAgentSdk.CURSOR_PROVIDER,
+        nativeTurnId: "native-cursor-late-delta-run",
+      });
+      const stop = yield* runtime
+        .interruptTurn({ providerThread, providerTurnId })
+        .pipe(Effect.flip);
+      assert.instanceOf(stop, ProviderAdapter.ProviderAdapterInterruptError);
+      yield* Deferred.succeed(finished, undefined);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+      );
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Late text.",
+        ),
+        "a delta handled after the buffered ones drained was dropped",
+      );
+      const terminal = events.at(-1);
+      assert(terminal?.type === "turn.terminal");
+      assert.equal(terminal.status, "completed");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(NodeServices.layer, IdAllocator.layer, McpProviderSessions.layer),
+      ),
+    ),
+  );
+
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

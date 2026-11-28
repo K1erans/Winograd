@@ -10232,14 +10232,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             dropped.pdfReservation.refund();
             yield* persistAttachmentBudget(context.nativeThreadId);
           }
-          if (context.pendingSteers.size === 0 && context.heldResult !== undefined) {
-            yield* finalizeActiveTurn({
-              context,
-              status: "completed",
-              completedAt: yield* DateTime.now,
-              result: context.heldResult,
-            });
-          }
+          yield* settleHeldResult(context);
+        });
+
+        // A held result settles the turn once no steer can still answer in it. Callers hold
+        // sdkMessageLock so this cannot race the frame that holds or absorbs the result.
+        const settleHeldResult = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+          if (
+            context.steersClosed ||
+            context.pendingSteers.size > 0 ||
+            context.heldResult === undefined
+          )
+            return;
+          yield* finalizeActiveTurn({
+            context,
+            status: "completed",
+            completedAt: yield* DateTime.now,
+            result: context.heldResult,
+          });
         });
 
         const finalizeActiveTurn = Effect.fnUntraced(function* (requested: {
@@ -15299,9 +15309,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ),
             ).pipe(
               Effect.onError(() =>
-                currentTurn.pendingSteers.delete(steerUuid)
-                  ? emitSteerStatus(currentTurn, messageId, "completed")
-                  : Effect.void,
+                sdkMessageLock.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (!currentTurn.pendingSteers.delete(steerUuid)) return;
+                    yield* emitSteerStatus(currentTurn, messageId, "completed");
+                    // A result held for this steer would otherwise wait for a frame that never comes.
+                    yield* settleHeldResult(currentTurn);
+                  }),
+                ),
               ),
             );
           },

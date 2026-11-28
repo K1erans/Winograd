@@ -1579,6 +1579,33 @@ it.effect("a first still that never returns does not stall the tab's later captu
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a frame arriving while a viewer detaches schedules no still afterwards", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const viewerScope = yield* Scope.make();
+      yield* browser.attachViewer(viewerInput(tabId, true)).pipe(Scope.provide(viewerScope));
+      const session = contexts[0]!.sessions.at(-1)!;
+      session.detach.mockImplementation(async () => {
+        for (const sessionId of [1, 2]) {
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from("late").toString("base64"),
+            sessionId,
+            metadata: { deviceWidth: 1280 },
+          });
+        }
+      });
+      yield* Scope.close(viewerScope, Exit.void);
+      expect(session.detach).toHaveBeenCalled();
+      session.send.mockClear();
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(session.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything());
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("keeps a tab's zoom when its viewer resizes", () =>
   Effect.scoped(
     Effect.gen(function* () {

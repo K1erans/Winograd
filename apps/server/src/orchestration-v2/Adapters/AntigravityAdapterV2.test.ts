@@ -46,7 +46,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { type AcpAdapterV2Flavor, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
@@ -1617,6 +1617,12 @@ describe("AntigravityAdapterV2 html_render pages", () => {
   );
 });
 
+const withoutPromptInactivityTimeout = (flavor: AcpAdapterV2Flavor, drop: boolean) => {
+  if (!drop) return flavor;
+  const { promptInactivityTimeout: _dropped, ...rest } = flavor;
+  return rest;
+};
+
 /**
  * A session whose prompt reports one running command and returns end_turn, as agy 1.5.11 does
  * for `run_command` once `WaitMsBeforeAsync` passes. The test sends every later frame.
@@ -1630,6 +1636,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    /** Leaves the post-settle command hold as the only bound on a silent turn. */
+    readonly withoutPromptInactivityTimeout?: boolean;
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1748,13 +1756,16 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       ? yield* makeAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
-          flavor: makeAntigravityAcpAdapterFlavor({
-            ...adapterOptions,
-            random: crypto,
-            fileSystem: yield* FileSystem.FileSystem,
-            path,
-            host: yield* ProviderHost.ProviderHost,
-          }),
+          flavor: withoutPromptInactivityTimeout(
+            makeAntigravityAcpAdapterFlavor({
+              ...adapterOptions,
+              random: crypto,
+              fileSystem: yield* FileSystem.FileSystem,
+              path,
+              host: yield* ProviderHost.ProviderHost,
+            }),
+            options.withoutPromptInactivityTimeout === true,
+          ),
           selfInvocation,
           ...(adapterOptions.continuationRequests === undefined
             ? {}
@@ -2631,6 +2642,58 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.notInclude(subagentStatuses, "interrupted");
       assert.equal(subagentStatuses.at(-1), "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a steered prompt open past the hold armed by the prompt it replaced", () =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: false },
+        { withoutPromptInactivityTimeout: true },
+      );
+      const { session, providerThread, command, usage, send, startTurn, until } = opened;
+      yield* startTurn(1, false);
+      const prompt = yield* opened.throughPromptSettled;
+      const providerTurnId = prompt.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-antigravity-steer"),
+          text: "Plot it as a line chart",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* TestClock.adjust("31 minutes");
+
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        ...command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Here is the line chart." },
+      });
+      yield* send(usage);
+      yield* opened.releaseSteer;
+      const run = yield* until((event) => event.type === "turn.terminal");
+      const terminal = run.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      assert.include(
+        JSON.stringify(run),
+        "Here is the line chart.",
+        "the settled prompt's hold must not end the steered prompt's turn",
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 

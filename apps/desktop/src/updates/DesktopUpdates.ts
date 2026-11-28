@@ -607,7 +607,7 @@ export const make = Effect.gen(function* () {
     allowDowngrade = false,
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
-    if (yield* Ref.get(desktopState.quitting)) return false;
+    if (yield* desktopState.isQuitting) return false;
     if (!(yield* Ref.get(updaterConfiguredRef))) return false;
 
     const state = yield* Ref.get(updateStateRef);
@@ -853,7 +853,7 @@ export const make = Effect.gen(function* () {
   const resetInstallAction = Effect.all(
     [
       finishUpdateAction("install"),
-      Ref.set(desktopState.quitting, false),
+      desktopState.endUpdateInstall,
       Ref.set(installRunningBackendsRef, []),
       removeUpdateRestartMarker,
       removeUpdateInProgressMarker,
@@ -872,15 +872,16 @@ export const make = Effect.gen(function* () {
     );
     if (!ownsRecovery) return;
 
-    yield* Ref.set(desktopState.quitting, false);
+    const stillInstalling = yield* desktopState.endUpdateInstall;
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
-      const instances = (yield* pool.list).filter((instance) =>
-        runningInstances.includes(instance),
-      );
+      // A quit that began during the install keeps its backends stopped.
+      const instances = stillInstalling
+        ? (yield* pool.list).filter((instance) => runningInstances.includes(instance))
+        : [];
       const restartExit = yield* Effect.forEach(instances, (instance) => instance.start, {
         concurrency: "unbounded",
         discard: true,
@@ -908,7 +909,7 @@ export const make = Effect.gen(function* () {
               state.downloadedVersion !== null &&
               (expectedVersion === undefined || state.downloadedVersion === expectedVersion);
             if (
-              (yield* Ref.get(desktopState.quitting)) ||
+              (yield* desktopState.isQuitting) ||
               !(yield* Ref.get(updaterConfiguredRef)) ||
               !hasExpectedDownload
             ) {
@@ -932,8 +933,11 @@ export const make = Effect.gen(function* () {
         if (admission === "refused") {
           return { accepted: false, completed: false, failed: false };
         }
+        if (!(yield* desktopState.beginUpdateInstall)) {
+          yield* finishUpdateAction("install");
+          return { accepted: false, completed: false, failed: false };
+        }
 
-        yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
@@ -1017,7 +1021,7 @@ export const make = Effect.gen(function* () {
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
   ) {
-    if (yield* Ref.get(desktopState.quitting)) {
+    if (yield* desktopState.isQuitting) {
       return {
         accepted: false,
         completed: false,

@@ -17,6 +17,8 @@ import {
   type TerminalOutputState,
 } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -41,6 +43,7 @@ const layerTestEventSink = EventSink.layer.pipe(
 );
 const layerTest = Layer.mergeAll(
   layerTestEventSink,
+  layerTestStores,
   IdAllocator.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerTestEventSink, layerTestStores))),
 );
@@ -354,6 +357,41 @@ layer("CommandOutputHub", (it) => {
         running: false,
       });
       assert.equal(yield* Queue.take(frames), "ended");
+    }),
+  );
+
+  it.effect("a settled command still ends with its output when the event stream is then lost", () =>
+    Effect.gen(function* () {
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running", output: "working\n" });
+      const eventSink = yield* EventSink.EventSinkV2;
+      const hub = yield* CommandOutputHub.make.pipe(
+        Effect.provideService(EventSink.EventSinkV2, {
+          ...eventSink,
+          stream: (input) =>
+            eventSink.stream(input).pipe(Stream.take(1), Stream.concat(Stream.die("lost"))),
+        }),
+      );
+      const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame>();
+      const done = yield* hub.subscribe({ threadId, itemId: ITEM_ID }).pipe(
+        Stream.runForEach((frame) => Queue.offer(frames, frame)),
+        Effect.exit,
+        Effect.forkScoped,
+      );
+      assert.equal((yield* Queue.take(frames)).running, true);
+      yield* TestClock.adjust("1 second");
+      yield* writeCommandItem(threadId, {
+        status: "completed",
+        output: "working\ndone\n",
+        exitCode: 0,
+      });
+      assert.isTrue(Exit.isSuccess(yield* Fiber.join(done)));
+      assert.deepEqual(yield* Queue.take(frames), {
+        kind: "replace",
+        text: "working\ndone\n",
+        truncated: false,
+        running: false,
+      });
     }),
   );
 });

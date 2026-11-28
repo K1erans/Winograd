@@ -15,6 +15,8 @@ import * as Scope from "effect/Scope";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAuthFlow from "./providerAuthFlow.ts";
@@ -531,4 +533,57 @@ it.effect("profile import stops owned sessions and gates access until credential
       "new credential process",
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("delivers each response to the interaction it answered", () =>
+  Effect.gen(function* () {
+    const steps = yield* Queue.unbounded<number>();
+    const misrouted: Array<number> = [];
+    const controller = yield* ProviderAuthFlow.make({
+      instanceId,
+      credentialBinding: { owner: "provider", key: "replaced-interaction" },
+      methods: Effect.succeed([method]),
+      authenticate: (_, context) =>
+        Effect.forever(
+          Effect.gen(function* () {
+            const step = yield* Queue.take(steps);
+            yield* context.setInteraction(
+              { type: "terminal", id: `step-${step}`, output: "" },
+              (response) =>
+                Effect.sync(() => {
+                  if (response.type !== "terminal" || response.data !== `step-${step}`)
+                    misrouted.push(step);
+                }),
+            );
+          }),
+        ),
+      logout: Effect.void,
+    });
+    const state = yield* controller.start("owner");
+    const shown = (step: number) =>
+      controller.subscribe("owner").pipe(
+        Stream.filter((current) => current.interaction?.id === `step-${step}`),
+        Stream.runHead,
+      );
+    yield* Queue.offer(steps, 0);
+    yield* shown(0);
+    // Start answering the shown interaction at every offset before its replacement, one op per slice.
+    for (let step = 1; step <= 16; step++) {
+      const answering = yield* controller.respond!("owner", {
+        instanceId,
+        flowId: state.flowId!,
+        interactionId: `step-${step - 1}`,
+        response: { type: "terminal", data: `step-${step - 1}` },
+      }).pipe(Effect.exit, Effect.forkChild);
+      for (let offset = 0; offset < step; offset++) yield* Effect.yieldNow;
+      yield* Queue.offer(steps, step);
+      yield* Fiber.join(answering);
+      yield* shown(step);
+    }
+    assert.deepEqual(misrouted, []);
+  }).pipe(
+    Effect.provideService(References.MaxOpsBeforeYield, 1),
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  ),
 );

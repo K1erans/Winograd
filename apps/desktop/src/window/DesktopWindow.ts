@@ -459,7 +459,7 @@ export const make = Effect.gen(function* () {
     Option.Option<Electron.BrowserWindow>,
     DesktopWindowError
   > {
-    if (yield* Ref.get(desktopState.quitting)) return Option.none();
+    if (yield* desktopState.isQuitting) return Option.none();
     yield* previewManager.getBrowserSession();
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
     const iconPaths = yield* assets.iconPaths;
@@ -488,7 +488,7 @@ export const make = Effect.gen(function* () {
     if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
-    if (yield* Ref.get(desktopState.quitting)) return Option.none();
+    if (yield* desktopState.isQuitting) return Option.none();
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
@@ -513,7 +513,7 @@ export const make = Effect.gen(function* () {
         disableHtmlFullscreenWindowResize: true,
       },
     });
-    if (yield* Ref.get(desktopState.quitting)) {
+    if (yield* desktopState.isQuitting) {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
@@ -629,7 +629,7 @@ export const make = Effect.gen(function* () {
     flushMainWindowBounds = flushBoundsPersist;
 
     yield* previewManager.setMainWindow(window);
-    if (yield* Ref.get(desktopState.quitting)) {
+    if (yield* desktopState.isQuitting) {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
@@ -1041,7 +1041,7 @@ export const make = Effect.gen(function* () {
         !rendererReady ||
         firstRevealComplete ||
         window.isDestroyed() ||
-        (yield* Ref.get(desktopState.quitting))
+        (yield* desktopState.isQuitting)
       )
         return;
       firstRevealComplete = true;
@@ -1101,7 +1101,7 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.window.createMain"));
 
   const ensureMain = Effect.gen(function* () {
-    if (yield* Ref.get(desktopState.quitting)) return Option.none<Electron.BrowserWindow>();
+    if (yield* desktopState.isQuitting) return Option.none<Electron.BrowserWindow>();
     const existingWindow = yield* electronWindow.main;
     if (Option.isSome(existingWindow)) {
       return existingWindow;
@@ -1127,20 +1127,20 @@ export const make = Effect.gen(function* () {
   });
 
   const createMainIfBackendReady = Effect.gen(function* () {
-    if (yield* Ref.get(desktopState.quitting)) return;
+    if (yield* desktopState.isQuitting) return;
     if (yield* waitingForBackend) return;
     yield* ensureMain;
   }).pipe(Effect.withSpan("desktop.window.createMainIfBackendReady"));
 
   const showConnectingSplash = Effect.gen(function* () {
-    if (yield* Ref.get(desktopState.quitting)) return;
+    if (yield* desktopState.isQuitting) return;
     const existingSplash = yield* Ref.get(splashWindowRef);
     if (Option.isSome(existingSplash)) return;
     const existingWindow = yield* electronWindow.currentMainOrFirst;
     if (Option.isSome(existingWindow)) return;
 
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-    if (yield* Ref.get(desktopState.quitting)) return;
+    if (yield* desktopState.isQuitting) return;
     const splash = yield* electronWindow.create({
       width: 360,
       height: 220,
@@ -1160,7 +1160,7 @@ export const make = Effect.gen(function* () {
         sandbox: true,
       },
     });
-    if (yield* Ref.get(desktopState.quitting)) {
+    if (yield* desktopState.isQuitting) {
       yield* electronWindow.destroyAll;
       return;
     }
@@ -1169,7 +1169,7 @@ export const make = Effect.gen(function* () {
     let renderedUrl: string | undefined;
     const progressFiber = runFork(
       Effect.gen(function* () {
-        if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
+        if (splash.isDestroyed() || (yield* desktopState.isQuitting)) return;
         const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
         const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress);
         if (url === renderedUrl) return;
@@ -1207,7 +1207,7 @@ export const make = Effect.gen(function* () {
     payload: unknown,
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
-    if (yield* Ref.get(desktopState.quitting)) return;
+    if (yield* desktopState.isQuitting) return;
     // Only the main renderer loads the app preload that listens on these channels.
     const existingWindow = yield* electronWindow.main;
     if (Option.isNone(existingWindow) && (!reveal || (yield* waitingForBackend))) return;
@@ -1239,7 +1239,7 @@ export const make = Effect.gen(function* () {
       }
     }),
     activate: Effect.gen(function* () {
-      if (yield* Ref.get(desktopState.quitting)) return;
+      if (yield* desktopState.isQuitting) return;
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow)) {
         yield* revealMain(existingWindow.value);

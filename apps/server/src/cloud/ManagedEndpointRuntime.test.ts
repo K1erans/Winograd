@@ -1227,6 +1227,50 @@ describe("CloudManagedEndpointRuntime", () => {
       }),
   );
 
+  it.effect("a new tunnel config does not inherit the old tunnel's readiness backoff", () =>
+    Effect.gen(function* () {
+      const killed: Array<number> = [];
+      let nextPid = 900;
+      const httpClient = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
+      );
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.gen(function* () {
+          const pid = nextPid++;
+          const handle = makeHandle({
+            pid,
+            onKill: () => {
+              killed.push(pid);
+            },
+            output: Stream.make(
+              new TextEncoder().encode(
+                "2026-10-06T00:00:01Z INF Starting metrics server on 127.0.0.1:20241/metrics\n" +
+                  "2026-10-06T00:00:01Z INF Registered tunnel connection connIndex=0\n",
+              ),
+            ).pipe(Stream.concat(Stream.never)),
+          });
+          yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
+          return handle;
+        }),
+      );
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        spawner,
+        layerRelayClientAvailable,
+        httpClient,
+      );
+      yield* runtime.applyConfig({ providerKind: "cloudflare_tunnel", connectorToken: "token-1" });
+      yield* Stream.runHead(runtime.tunnelConnected);
+      yield* TestClock.adjust(Duration.seconds(6 * 30));
+      expect(killed).toEqual([900]);
+
+      yield* runtime.applyConfig({ providerKind: "cloudflare_tunnel", connectorToken: "token-2" });
+      yield* Stream.runHead(runtime.tunnelConnected);
+      killed.length = 0;
+      yield* TestClock.adjust(Duration.seconds(6 * 30));
+      expect(killed).toContain(901);
+    }),
+  );
+
   it.effect("serializes concurrent connector config changes", () =>
     Effect.gen(function* () {
       const spawned: Array<number> = [];

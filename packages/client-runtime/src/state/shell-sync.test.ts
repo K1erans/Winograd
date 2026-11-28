@@ -16,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -311,6 +312,93 @@ describe("environment shell synchronization", () => {
         { ...resetRow, title: "After completion" },
       ]);
     }),
+  );
+
+  it.effect("does not publish a dropped session's buffered rows as live", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const dropped = {
+        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
+          Stream.fromArray<OrchestrationV2ShellStreamItem>([
+            { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT },
+            ...Array.from({ length: 40 }, (_, index) => ({
+              kind: "thread.updated" as const,
+              sequence: 2 + index,
+              location: "active" as const,
+              thread: { ...v2ThreadShell, title: `Stale ${index}` },
+            })),
+          ]).pipe(
+            Stream.rechunk(1),
+            Stream.concat(Stream.fromEffect(Deferred.succeed(sent, undefined)).pipe(Stream.drain)),
+            Stream.concat(Stream.never),
+          ),
+      } as unknown as WsRpcProtocolClient;
+      const replacement = {
+        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
+          Stream.concat(
+            Stream.make<ReadonlyArray<OrchestrationV2ShellStreamItem>>(
+              { kind: "snapshot", snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 100 } },
+              { kind: "synchronized" },
+            ),
+            Stream.never,
+          ),
+      } as unknown as WsRpcProtocolClient;
+      const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
+      const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+        Option.some(session(dropped)),
+      );
+      const shellState = yield* makeEnvironmentShellState().pipe(
+        Effect.provideService(
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: supervisorState,
+            session: activeSession,
+            prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          }),
+        ),
+        Effect.provideService(Persistence.EnvironmentCacheStore, {
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        }),
+        Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, {
+          load: () => Effect.succeedNone,
+        }),
+      );
+      const observed = yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.takeUntil(
+          (state) => Option.isSome(state.snapshot) && state.snapshot.value.snapshotSequence === 100,
+        ),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.await(sent);
+      // The session drops before its marker while its rows still drain.
+      yield* SubscriptionRef.set(activeSession, Option.none());
+      yield* SubscriptionRef.set(supervisorState, {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "backoff",
+        retryAt: 0,
+      });
+      yield* SubscriptionRef.set(activeSession, Option.some(session(replacement)));
+
+      const states = yield* Fiber.join(observed);
+      expect(states.slice(0, -1).map((state) => state.status)).not.toContain("live");
+    }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 5)),
   );
 
   it.effect("skips unchanged shell writes, persists resets and flushes changed rows", () =>

@@ -3886,7 +3886,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly freshQueueOnReopen?: boolean;
     readonly forkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
     readonly allocateSessionId?: Effect.Effect<string>;
-    readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
+    readonly offer?: (
+      message: SDKUserMessage,
+    ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly promptSuggestions?: boolean;
     readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
   }) =>
@@ -6975,6 +6977,84 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         harness.events.flatMap((event) => (event.type === "steer.updated" ? [event.status] : [])),
         ["pending", "completed"],
       );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  // A result held for a steer whose offer then fails must still settle the turn.
+  it.effect("settles a held result when the steer it waits for fails to send", () =>
+    Effect.gen(function* () {
+      let resultDuringOffer: (
+        message: SDKUserMessage,
+      ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError> = () => Effect.void;
+      const harness = yield* makeWakeHarnessWithOptions({
+        offer: (message) =>
+          message.priority === "next"
+            ? Effect.suspend(() => resultDuringOffer(message))
+            : Effect.void,
+      });
+      resultDuringOffer = () =>
+        harness
+          .offerAndWait(
+            claudeSdkFrame({
+              ...makeResultFrame({
+                uuid: "00000000-0000-4000-8000-000000002397",
+                result: "Built.",
+              }),
+              user_message_uuid: harness.promptUuid(0),
+            }),
+          )
+          .pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                  method: "offer",
+                  cause: "rejected offer",
+                }),
+              ),
+            ),
+          );
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const attemptId = RunAttemptId.make("attempt-steer-offer-failed");
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId,
+        text: "Run the slow build.",
+        attachments: [],
+      });
+      yield* harness.runtime.startTurn(input);
+      const steered = yield* harness.runtime
+        .steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("message-steer-offer-failed"),
+            text: "Steer",
+            attachments: [],
+          },
+        })
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(steered));
+      yield* harness.awaitTerminal(1);
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
     }).pipe(
       Effect.scoped,
       Effect.provide(

@@ -142,8 +142,10 @@ export function MicrophoneTest({
           "ended",
           () => {
             if (capture.current !== current) return;
+            releaseCapture();
+            setLevel(0);
             setError(gt("The microphone disconnected."));
-            if (recorder.state !== "inactive") recorder.stop();
+            setPhase("idle");
           },
           { once: true },
         );

@@ -13,11 +13,18 @@ export type PrimaryBackendStartup =
   | { readonly _tag: "Ready" }
   | ({ readonly _tag: "Failing" } & BackendStartupFailure);
 
+// Only a failed update install hands the app back; a real quit always takes over from it.
+type QuitOwner = "none" | "update-install" | "quit";
+
 export class DesktopState extends Context.Service<
   DesktopState,
   {
-    readonly backendReady: Ref.Ref<boolean>;
-    readonly quitting: Ref.Ref<boolean>;
+    readonly isQuitting: Effect.Effect<boolean>;
+    /** Returns whether a quit already owned the exit. */
+    readonly beginQuit: Effect.Effect<boolean>;
+    readonly beginUpdateInstall: Effect.Effect<boolean>;
+    /** Returns whether the install still owned the exit, i.e. no quit took over. */
+    readonly endUpdateInstall: Effect.Effect<boolean>;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
     readonly canInstallUpdates: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
@@ -25,12 +32,23 @@ export class DesktopState extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopState") {}
 
-const make = Effect.all({
-  backendReady: Ref.make(false),
-  quitting: Ref.make(false),
-  canInstallUpdates: Ref.make(false),
-  primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
-  databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
+export const make = Effect.gen(function* () {
+  const quitOwner = yield* Ref.make<QuitOwner>("none");
+  return DesktopState.of({
+    isQuitting: Ref.get(quitOwner).pipe(Effect.map((owner) => owner !== "none")),
+    beginQuit: Ref.getAndSet(quitOwner, "quit").pipe(Effect.map((owner) => owner === "quit")),
+    beginUpdateInstall: Ref.modify(quitOwner, (owner) =>
+      owner === "none" ? [true, "update-install" as const] : [false, owner],
+    ),
+    endUpdateInstall: Ref.modify(quitOwner, (owner) =>
+      owner === "update-install" ? [true, "none" as const] : [false, owner],
+    ),
+    canInstallUpdates: yield* Ref.make(false),
+    primaryBackendStartup: yield* SubscriptionRef.make<PrimaryBackendStartup>({
+      _tag: "Starting",
+    }),
+    databaseMigrationProgress: yield* Ref.make<DatabaseMigrationProgress | null>(null),
+  });
 });
 
 export const layer = Layer.effect(DesktopState, make);

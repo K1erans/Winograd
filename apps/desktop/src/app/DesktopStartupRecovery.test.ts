@@ -283,3 +283,106 @@ it.effect("installs the build the update action downloaded, not the one it offer
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );
+
+it.effect("a closing recovery window does not forget the one that replaced it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const remembered = yield* Deferred.make<void>();
+      const makeRecovery = Effect.gen(function* () {
+        const shown = yield* Deferred.make<void>();
+        const listeners = new Map<string, () => void>();
+        let closeCount = 0;
+        const window = {
+          isDestroyed: () => false,
+          close: () => {
+            closeCount++;
+          },
+          loadURL: () => {
+            Deferred.doneUnsafe(shown, Effect.void);
+            return Promise.resolve();
+          },
+          once: (event: string, listener: () => void) => listeners.set(event, listener),
+          webContents: { setWindowOpenHandler: () => {}, on: () => {} },
+        } as unknown as Electron.BrowserWindow;
+        return { window, listeners, shown, closeCount: () => closeCount };
+      });
+      const first = yield* makeRecovery;
+      const second = yield* makeRecovery;
+      const created = [first.window, second.window];
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const mainListeners = new Map<string, () => void>();
+      let mainVisible = true;
+      const main = {
+        isDestroyed: () => false,
+        isVisible: () => mainVisible,
+        on: (event: string, listener: () => void) => mainListeners.set(event, listener),
+      } as unknown as Electron.BrowserWindow;
+      const failing = {
+        _tag: "Failing",
+        reason: "Server failed before readiness",
+        managedPolicy: false,
+        output: "Failure details",
+      } as const;
+      const state = yield* DesktopState.DesktopState;
+      yield* listen.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            FileSystem.layerNoop({
+              readFileString: () => Effect.succeed("0.1.2"),
+              writeFileString: () => Deferred.succeed(remembered, undefined).pipe(Effect.asVoid),
+            }),
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              appVersion: "0.1.3",
+              stateDir: "/task/state",
+              logDir: "/task/logs",
+              path: { join: (...parts: string[]) => parts.join("/") },
+            } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+            Layer.succeed(ElectronApp.ElectronApp, {
+              on: (event: string, listener: (...args: readonly unknown[]) => void) =>
+                Effect.sync(() => {
+                  appListeners.set(event, listener);
+                }),
+            } as unknown as ElectronApp.ElectronApp["Service"]),
+            Layer.succeed(
+              ElectronShell.ElectronShell,
+              {} as ElectronShell.ElectronShell["Service"],
+            ),
+            Layer.succeed(ElectronTheme.ElectronTheme, {
+              shouldUseDarkColors: Effect.succeed(false),
+            } as ElectronTheme.ElectronTheme["Service"]),
+            Layer.succeed(ElectronWindow.ElectronWindow, {
+              main: Effect.succeedSome(main),
+              create: () => Effect.sync(() => created.shift()!),
+            } as unknown as ElectronWindow.ElectronWindow["Service"]),
+            Layer.succeed(DesktopUpdates.DesktopUpdates, {
+              subscribe: Effect.succeed({
+                latest: updateState({ status: "disabled" }),
+                changes: Stream.empty,
+              }),
+              check: () => Effect.void,
+            } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
+          ),
+        ),
+      );
+      appListeners.get("browser-window-created")?.({}, main);
+
+      yield* SubscriptionRef.set(state.primaryBackendStartup, failing);
+      yield* Deferred.await(first.shown);
+      yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+      yield* Deferred.await(remembered);
+      expect(first.closeCount()).toBe(1);
+
+      // The backend fails again while the main window is hidden, before the first window's
+      // "closed" event arrives.
+      mainVisible = false;
+      yield* SubscriptionRef.set(state.primaryBackendStartup, failing);
+      yield* Deferred.await(second.shown);
+      first.listeners.get("closed")?.();
+
+      mainVisible = true;
+      yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+      mainListeners.get("show")?.();
+      expect(second.closeCount()).toBe(1);
+    }),
+  ).pipe(Effect.provide(DesktopState.layer)),
+);

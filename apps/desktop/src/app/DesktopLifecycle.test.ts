@@ -3,7 +3,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -160,7 +159,7 @@ describe("DesktopLifecycle", () => {
           assert.isTrue(windowsDestroyed);
 
           const state = yield* DesktopState.DesktopState;
-          assert.isTrue(yield* Ref.get(state.quitting));
+          assert.isTrue(yield* state.isQuitting);
         }),
       ).pipe(Effect.provide(layer));
     },
@@ -327,6 +326,73 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
+  it.effect.each([
+    { name: "a signal during an update install starts the quit", updaterQuit: false },
+    { name: "a signal after the updater took over its quit leaves it alone", updaterQuit: true },
+  ])("$name", ({ updaterQuit }) =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const shutdownRequested = yield* Deferred.make<void>();
+      let requests = 0;
+      const layerDesktopShutdown = Layer.succeed(DesktopShutdown.DesktopShutdown, {
+        request: Effect.sync(() => {
+          requests += 1;
+        }).pipe(Effect.andThen(Deferred.succeed(shutdownRequested, undefined)), Effect.asVoid),
+        awaitRequest: Deferred.await(shutdownRequested),
+        markComplete: Effect.void,
+        awaitComplete: Effect.never,
+        isComplete: Effect.succeed(false),
+      });
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "linux",
+        isDevelopment: false,
+        appImagePath: Option.none(),
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(layerDesktopShutdown),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          const state = yield* DesktopState.DesktopState;
+          const before = new Set(process.listeners("SIGTERM"));
+          yield* lifecycle.register;
+          // Call the handler directly; emitting SIGTERM would reach the test runner's own handlers.
+          const sigterm = process.listeners("SIGTERM").find((listener) => !before.has(listener));
+          assert.isDefined(sigterm);
+
+          if (updaterQuit) {
+            appListeners.get("before-quit-for-update")?.();
+          } else {
+            assert.isTrue(yield* state.beginUpdateInstall);
+          }
+          sigterm?.("SIGTERM");
+
+          if (updaterQuit) {
+            let prevented = false;
+            appListeners.get("before-quit")?.({
+              preventDefault: () => {
+                prevented = true;
+              },
+            } as Electron.Event);
+            assert.isFalse(prevented);
+            assert.equal(requests, 0);
+          } else {
+            yield* Deferred.await(shutdownRequested);
+            assert.isFalse(yield* state.endUpdateInstall);
+          }
+        }),
+      ).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("ignores app activation while quitting", () =>
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
@@ -353,7 +419,7 @@ describe("DesktopLifecycle", () => {
           const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
           const state = yield* DesktopState.DesktopState;
           yield* lifecycle.register;
-          yield* Ref.set(state.quitting, true);
+          yield* state.beginQuit;
 
           appListeners.get("activate")?.();
 

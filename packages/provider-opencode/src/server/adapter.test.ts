@@ -4933,7 +4933,11 @@ describe("OpenCodeAdapterV2", () => {
 
   it.effect("keeps admission pending after a transient status failure", () =>
     Effect.gen(function* () {
-      const admission = { admissionGeneration: 4, admissionPending: true };
+      const admission = {
+        admissionGeneration: 4,
+        admissionPending: true,
+        admissionStatusSequence: 0,
+      };
       assert.equal(
         yield* reconcileOpenCodePromptAdmissionStatus(admission, 4, Effect.succeed("unknown")),
         "unknown",
@@ -4956,9 +4960,34 @@ describe("OpenCodeAdapterV2", () => {
     }),
   );
 
+  it.effect("keeps admission pending when a status event arrives during the status read", () =>
+    Effect.gen(function* () {
+      const admission = {
+        admissionGeneration: 4,
+        admissionPending: true,
+        admissionStatusSequence: 0,
+      };
+      const status = yield* reconcileOpenCodePromptAdmissionStatus(
+        admission,
+        4,
+        Effect.sync(() => {
+          admission.admissionStatusSequence += 1;
+          return "idle" as const;
+        }),
+      );
+
+      assert.equal(status, "superseded");
+      assert.isTrue(admission.admissionPending);
+    }),
+  );
+
   it.effect("ignores a delayed status reply after steering starts a newer admission", () =>
     Effect.gen(function* () {
-      const admission = { admissionGeneration: 4, admissionPending: true };
+      const admission = {
+        admissionGeneration: 4,
+        admissionPending: true,
+        admissionStatusSequence: 0,
+      };
       const status = yield* Deferred.make<"idle" | "busy" | "unknown">();
       const fiber = yield* reconcileOpenCodePromptAdmissionStatus(
         admission,

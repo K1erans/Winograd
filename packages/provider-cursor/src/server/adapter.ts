@@ -3046,6 +3046,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const compacted = resume === undefined && prompt === undefined;
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
+            // Set only once buffered deltas are handled, so a late delta cannot skip or pass them.
+            let liveContext: ActiveCursorTurn | null = null;
             // A send-time set replaces the create-time set, so the workspace servers go only here and are
             // read again each turn from mcp.json and mcp-disabled.json; both merge with settingSources.
             const turnMcpServers = {
@@ -3069,14 +3071,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     ? {}
                     : { mcpServers: turnMcpServers }),
                 },
-                onDelta: (update) => {
-                  if (context === null) {
-                    return Effect.sync(() => {
+                onDelta: (update) =>
+                  Effect.suspend(() => {
+                    if (liveContext === null) {
                       pendingUpdates.push(update);
-                    });
-                  }
-                  return handleInteractionUpdate(context, update);
-                },
+                      return Effect.void;
+                    }
+                    return handleInteractionUpdate(liveContext, update);
+                  }),
                 onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                 onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
               })
@@ -3157,9 +3159,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               status: "active",
               updatedAt: startedAt,
             });
-            for (const update of pendingUpdates) {
-              yield* handleInteractionUpdate(context, update);
+            let buffered = pendingUpdates.shift();
+            while (buffered !== undefined) {
+              yield* handleInteractionUpdate(context, buffered);
+              buffered = pendingUpdates.shift();
             }
+            liveContext = context;
 
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>
@@ -3516,7 +3521,14 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 });
               }
               context.interrupted = true;
-              yield* context.run.cancel;
+              yield* context.run.cancel.pipe(
+                // The run keeps going, so it must not end as interrupted.
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    context.interrupted = false;
+                  }),
+                ),
+              );
               const stopped = yield* Deferred.await(context.completed).pipe(
                 Effect.timeoutOption("10 seconds"),
               );

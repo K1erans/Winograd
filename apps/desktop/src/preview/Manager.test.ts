@@ -2467,6 +2467,42 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("a navigation during a tab's close does not bring the tab back", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const capturePage = vi.fn(async () => ({
+          toJPEG: () => Buffer.from("frame"),
+          getSize: () => ({ width: 100, height: 80 }),
+        }));
+        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage, 42));
+        yield* manager.createTab("tab_close_navigate");
+        yield* manager.registerWebview("tab_close_navigate", 42);
+
+        const closedEmitting = yield* Deferred.make<void>();
+        const finishClose = yield* Deferred.make<void>();
+        yield* manager.subscribeStateChanges((tabId, state) =>
+          tabId === "tab_close_navigate" &&
+          state.webContentsId === null &&
+          state.navStatus.kind === "Idle"
+            ? Deferred.succeed(closedEmitting, undefined).pipe(
+                Effect.andThen(Deferred.await(finishClose)),
+              )
+            : Effect.void,
+        );
+        const closeFiber = yield* manager
+          .closeTab("tab_close_navigate")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(closedEmitting);
+        yield* manager.navigate("tab_close_navigate", "https://example.com/");
+        yield* Deferred.succeed(finishClose, undefined);
+        yield* Fiber.join(closeFiber);
+
+        const reopened = yield* manager.createTab("tab_close_navigate");
+        expect(reopened.navStatus.kind).toBe("Idle");
+      }),
+    ),
+  );
+
   effectIt.effect("tells the server when a tab it renders natively closes", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;

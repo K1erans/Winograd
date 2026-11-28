@@ -1,7 +1,12 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import {
+  ANNOTATION_VOICE_EVENT_CHANNEL,
+  ANNOTATION_VOICE_STATE_CHANNEL,
+  ELEMENT_PICKED_CHANNEL,
+  START_PICK_CHANNEL,
+} from "./GuestProtocol.ts";
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
@@ -91,6 +96,91 @@ it("switches tools from the keyboard after a toolbar button is clicked", () => {
     document.documentElement.getAttribute("data-t3code-annotation-tool"),
     "V should switch to Select while focus is on a toolbar button",
   ).toBe("select");
+});
+
+it("keeps a stroke when a tool key is pressed mid-drag", () => {
+  const shadowRoot = startAnnotation();
+  const key = (value: string) =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: value, bubbles: true, composed: true }),
+    );
+  const pointer = (type: string, at: number) =>
+    document.body.dispatchEvent(
+      new PointerEvent(type, { button: 0, clientX: at, clientY: at, bubbles: true }),
+    );
+  key("d");
+  pointer("pointerdown", 10);
+  pointer("pointermove", 40);
+  key("e");
+  pointer("pointerup", 40);
+
+  const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
+    (button) => button.textContent === "Attach",
+  );
+  expect(attach?.disabled).toBe(false);
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+});
+
+it("asks once to stop a recording that a submission is waiting on", () => {
+  ipcSend.calls.length = 0;
+  const card = document.body.appendChild(document.createElement("div"));
+  document.elementsFromPoint = () => [card];
+  using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
+  const voice = { sessionId: "voice-1", shortcuts: [] };
+  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
+    listener({}, undefined, false, voice);
+  const shadowRoot = attachShadow.mock.results[0]?.value as ShadowRoot;
+  const recording = (level: number) => {
+    for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
+      listener(
+        {},
+        {
+          tabId: "tab",
+          sessionId: "voice-1",
+          available: true,
+          phase: "recording",
+          status: null,
+          errorAction: null,
+          preview: null,
+          level,
+          shortcutLabel: null,
+          freezesEditor: true,
+          blocksSubmission: true,
+          draft: null,
+        },
+      );
+    }
+  };
+  card.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
+  );
+  recording(0.1);
+  const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
+    (button) => button.textContent === "Attach",
+  );
+  const listenerIndex = listeners.mock.contexts.findIndex(
+    (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
+  );
+  const listener = listeners.mock.calls[listenerIndex]?.[1];
+  if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
+  listener.call(attach, { isTrusted: true } as MouseEvent);
+  recording(0.2);
+  recording(0.3);
+
+  const stops = ipcSend.calls.filter(
+    ([channel, event]) =>
+      channel === ANNOTATION_VOICE_EVENT_CHANNEL && (event as { action: string }).action === "stop",
+  );
+  expect(stops).toHaveLength(1);
 });
 
 it("keeps the tool while typing a tool key in the comment", () => {

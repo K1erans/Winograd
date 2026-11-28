@@ -47,6 +47,15 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
 } {
   const backgroundCallbacks: Array<() => void> = [];
   const foregroundStayCallbacks: Array<() => void> = [];
+  const register = (callbacks: Array<() => void>, apply: () => void) => {
+    let cancelled = false;
+    callbacks.push(() => {
+      if (!cancelled) apply();
+    });
+    return () => {
+      cancelled = true;
+    };
+  };
   return {
     backgroundCallbacks,
     foregroundStayCallbacks,
@@ -54,12 +63,10 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
       confirmInstallNow: vi.fn(async () => true),
       flushPendingWrites: vi.fn(async () => {}),
       isSafeToRestartInBackground: vi.fn(async () => true),
-      onNextBackground: vi.fn((apply: () => void, _includeCurrent: boolean) => {
-        backgroundCallbacks.push(apply);
-      }),
-      onForegroundStay: vi.fn((apply: () => void) => {
-        foregroundStayCallbacks.push(apply);
-      }),
+      onNextBackground: vi.fn((apply: () => void, _includeCurrent: boolean) =>
+        register(backgroundCallbacks, apply),
+      ),
+      onForegroundStay: vi.fn((apply: () => void) => register(foregroundStayCallbacks, apply)),
       ...overrides,
     },
   };
@@ -152,6 +159,27 @@ describe("runAppUpdateCheck", () => {
     await vi.waitFor(() => expect(backgroundCallbacks).toHaveLength(2));
     expect(client.reloadAsync).not.toHaveBeenCalled();
     expect(deferral.pendingInstall).toBe(true);
+    reportError.mockRestore();
+  });
+
+  it("drops the old install triggers when a deferred restart fails", async () => {
+    const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const client = makeAvailableUpdateClient({
+      reloadAsync: vi.fn(async () => {
+        throw new Error("reload failed");
+      }),
+    });
+    const { backgroundCallbacks, environment, foregroundStayCallbacks } = makeUpdateEnvironment();
+    const deferral = createAppUpdateDeferral();
+
+    await runAppUpdateCheck({ client, deferral, environment });
+    backgroundCallbacks[0]!();
+    await vi.waitFor(() => expect(deferral.pendingInstall).toBe(false));
+    await runAppUpdateCheck({ client, deferral, environment });
+    for (const callback of foregroundStayCallbacks) callback();
+
+    await vi.waitFor(() => expect(environment.confirmInstallNow).toHaveBeenCalledOnce());
+    expect(foregroundStayCallbacks).toHaveLength(2);
     reportError.mockRestore();
   });
 

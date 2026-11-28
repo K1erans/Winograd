@@ -502,6 +502,7 @@ function ManagedCodexSetup({
         await ensureLocalApi().shell.openExternal(authorizationUrl);
       }
     } catch {
+      if (receivingCallback.current === authorizationUrl) receivingCallback.current = null;
       setError(gt("Could not finish sign-in on this computer. Try again."));
     }
   };

@@ -45,16 +45,22 @@ const failureMessage = (cause: Cause.Cause<ProviderSetupError>) => {
     : "Sign-in failed. Start again.";
 };
 
+// Callbacks travel with the interaction they answer, so a response can never reach its successor.
+interface PendingInteraction {
+  readonly interaction: ProviderAuthInteraction;
+  readonly respond:
+    | ((response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>)
+    | undefined;
+  readonly complete: ((callbackUrl: string) => Effect.Effect<void, ProviderSetupError>) | undefined;
+}
+
 interface Flow {
   readonly id: string;
   readonly owner: string;
   readonly expiresAt: number;
-  complete?: ((callbackUrl: string) => Effect.Effect<void, ProviderSetupError>) | undefined;
   fiber?: Fiber.Fiber<void>;
   responseFiber?: Fiber.Fiber<void, ProviderSetupError>;
-  respond:
-    | ((response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>)
-    | undefined;
+  pending: PendingInteraction | undefined;
 }
 
 export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
@@ -274,7 +280,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
             id,
             owner,
             expiresAt: (yield* Clock.currentTimeMillis) + timeoutMs,
-            respond: undefined,
+            pending: undefined,
           };
           active = flow;
           operation = "auth";
@@ -306,8 +312,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
               // Terminal sign-in updates this for every output chunk within the auth operation.
               setInteraction: Effect.fnUntraced(function* (interaction, respond, complete) {
                 if (active !== flow) return;
-                flow.respond = respond;
-                flow.complete = complete;
+                flow.pending = { interaction, respond, complete };
                 yield* publish(flow, {
                   phase: "waiting",
                   interaction,
@@ -319,8 +324,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 });
               }),
               verifying: Effect.gen(function* () {
-                flow.respond = undefined;
-                flow.complete = undefined;
+                flow.pending = undefined;
                 yield* publish(flow, {
                   phase: "verifying",
                   interaction: null,
@@ -385,12 +389,11 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           const { flow, fiber, ready } = yield* lock.withPermit(
             Effect.gen(function* () {
               const flow = yield* requireFlow(owner, input.flowId);
-              const interaction = snapshot.value.state.interaction;
+              const callback = flow.pending?.respond;
               if (
-                !interaction ||
-                interaction.id !== input.interactionId ||
-                interaction.type !== input.response.type ||
-                !flow.respond
+                flow.pending?.interaction.id !== input.interactionId ||
+                flow.pending.interaction.type !== input.response.type ||
+                !callback
               )
                 return yield* new ProviderSetupError({
                   instanceId: options.instanceId,
@@ -404,7 +407,6 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                   detail: "A sign-in response is already in progress.",
                 });
               const ready = yield* Deferred.make<void>();
-              const callback = flow.respond;
               const fiber = yield* Deferred.await(ready).pipe(
                 Effect.andThen(Effect.suspend(() => callback(input.response))),
                 Effect.interruptible,
@@ -432,19 +434,15 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       lock.withPermit(
         Effect.gen(function* () {
           const flow = yield* requireFlow(owner, input.flowId);
-          const interaction = snapshot.value.state.interaction;
-          if (
-            snapshot.value.state.phase !== "waiting" ||
-            interaction?.type !== "browser" ||
-            !interaction.acceptsCallback ||
-            !flow.complete
-          )
+          const interaction = flow.pending?.interaction;
+          const complete = flow.pending?.complete;
+          if (interaction?.type !== "browser" || !interaction.acceptsCallback || !complete)
             return yield* new ProviderSetupError({
               instanceId: options.instanceId,
               operation: "complete",
               detail: "This sign-in does not accept a redirect URL.",
             });
-          yield* flow.complete(input.callbackUrl);
+          yield* complete(input.callbackUrl);
           return snapshot.value.state;
         }),
       ),

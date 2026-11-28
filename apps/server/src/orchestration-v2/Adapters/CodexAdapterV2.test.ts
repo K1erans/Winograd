@@ -11514,6 +11514,72 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("releases a waiting steer when the capacity retry start is interrupted", () =>
+    Effect.gen(function* () {
+      const retrying = yield* Deferred.make<void>();
+      let starts = 0;
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "capacity-start-interrupted-steer",
+          entries: [
+            ...lateChildPrefix().spawned,
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: RESUME_NATIVE_THREAD,
+                  turn: {
+                    ...makeCodexReplayTurn({ id: RESUME_NATIVE_TURN, status: "failed" }),
+                    error: { message: "At capacity", codexErrorInfo: "serverOverloaded" },
+                  },
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "error" &&
+          event.turnItem.status === "running"
+            ? Deferred.succeed(retrying, undefined)
+            : Effect.void,
+        (method) => (method === "turn/start" && ++starts === 2 ? Effect.interrupt : Effect.void),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("capacity-start-interrupted-steer"),
+        text: RESUME_PROMPT,
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      yield* Deferred.await(retrying);
+      const root = harness.events.find((event) => event.type === "provider_turn.updated");
+      assert.equal(root?.type, "provider_turn.updated");
+      if (root?.type !== "provider_turn.updated") return;
+      const steering = yield* harness.runtime
+        .steerTurn({
+          ...turnInput,
+          providerTurnId: root.providerTurn.id,
+          message: { ...turnInput.message, text: "Keep going." },
+        })
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(steering)));
+      assert.equal(starts, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("names a late child spawned without a prompt in its wake", () =>
     Effect.gen(function* () {
       const { spawned, rootFinished } = lateChildPrefix();

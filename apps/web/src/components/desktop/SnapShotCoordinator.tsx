@@ -513,6 +513,13 @@ export function SnapShotCoordinator() {
     return bridge.onSnapShotEvent((event) => handleSnapShotEvent(bridge, event));
   }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- turning SnapShot off abandons captures mid-drain, so their animation overlays are dismissed too
+  useEffect(() => {
+    if (enabled) return;
+    pendingAnimationStartsRef.current.clear();
+    dismissAllSnapShotAnimations();
+  }, [enabled]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
   useEffect(() => {
     const dismissOnBlur = () => {

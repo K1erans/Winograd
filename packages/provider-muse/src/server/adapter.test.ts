@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import { vi } from "vite-plus/test";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { MspError } from "@muse-code/sdk";
+import { MspError, ProtocolError } from "@muse-code/sdk";
 import {
   MUSE_DEFAULT_MODEL,
   EnvironmentId,
@@ -32,6 +32,7 @@ import type * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1559,6 +1560,51 @@ describe("MuseAdapterV2", () => {
       assert.strictEqual(terminal.status, "completed");
       assert.strictEqual(terminal.providerThreadId, reEnsured.id);
       assert.strictEqual(terminal.threadDisposition, "reusable");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("keeps a relaunched host broken when it fails during launch", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse("first");
+      const recovery = yield* makeFakeMuse("second");
+      const failing: MuseSdkHost = {
+        ...recovery.host,
+        connection: {
+          ...recovery.host.connection,
+          onProtocolError: (handler) => handler(new ProtocolError("relaunched host died")),
+        },
+      };
+      const harness = yield* makeHarness(fake, INSTANCE_ID, "saved-session", {
+        ...recovery,
+        host: failing,
+      });
+      yield* fake.disconnect();
+      yield* harness.takeEvent(
+        "provider_session.updated",
+        (event) => event.providerSession.status === "error",
+      );
+      yield* (
+        harness.runtime
+          .ensureThread({
+            threadId: THREAD_ID,
+            modelSelection: modelSelection(),
+            runtimePolicy,
+            existingProviderThread: harness.providerThread,
+          })
+          // Yield between every step so the inbox can run whenever relaunch lets it.
+          .pipe(Effect.provideService(References.MaxOpsBeforeYield, 1), Effect.ignore)
+      );
+      yield* harness.takeEvent(
+        "provider_session.updated",
+        (event) => event.providerSession.lastError === "relaunched host died",
+      );
+      const latest = harness.allEvents.findLast(
+        (event) => event.type === "provider_session.updated",
+      );
+      assert.strictEqual(
+        latest?.type === "provider_session.updated" ? latest.providerSession.status : undefined,
+        "error",
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

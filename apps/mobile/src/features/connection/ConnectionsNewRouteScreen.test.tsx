@@ -9,6 +9,8 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    cameraGranted: false,
+    onBarcodeScanned: undefined as ((result: { readonly data: string }) => void) | undefined,
   },
 }));
 
@@ -35,8 +37,11 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  CameraView: (props: { onBarcodeScanned: (result: { readonly data: string }) => void }) => {
+    harness.onBarcodeScanned = props.onBarcodeScanned;
+    return null;
+  },
+  useCameraPermissions: () => [harness.cameraGranted ? { granted: true } : null, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: vi.fn(async () => {}),
@@ -51,15 +56,20 @@ vi.mock("../../components/ui/AppText", () => ({
     accessibilityLabel,
     value,
     onChangeText,
+    onSubmitEditing,
   }: {
     accessibilityLabel: string;
     value: string;
     onChangeText: (value: string) => void;
+    onSubmitEditing?: () => void;
   }) => (
     <input
       aria-label={accessibilityLabel}
       value={value}
       onChange={(event) => onChangeText(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onSubmitEditing?.();
+      }}
     />
   ),
 }));
@@ -102,6 +112,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
   }),
 }));
 
+import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
 
 it("does not show another feature's error as a pairing failure", () => {
@@ -152,6 +163,66 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("shows one alert for a burst of unreadable QR frames", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.pendingConnectionError = null;
+  harness.cameraGranted = true;
+  vi.mocked(Dialog.alert).mockClear();
+  const root = createRoot(document.createElement("div"));
+
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    act(() => {
+      harness.onBarcodeScanned!({ data: "   " });
+      harness.onBarcodeScanned!({ data: "   " });
+    });
+
+    expect(Dialog.alert).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    harness.cameraGranted = false;
+  }
+});
+
+it("connects once when submit fires twice before the next render", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.pendingConnectionError = null;
+  let finishConnect: ((outcome: { ok: boolean; error: string | null }) => void) | undefined;
+  harness.connectPress.mockReset();
+  harness.connectPress.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishConnect = resolve;
+      }),
+  );
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        address,
+        "http://100.82.53.91:3773/pair#token=code",
+      );
+      address.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      code.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      code.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(harness.connectPress).toHaveBeenCalledOnce();
+    await act(async () => finishConnect!({ ok: false, error: "Pairing failed." }));
   } finally {
     act(() => root.unmount());
   }

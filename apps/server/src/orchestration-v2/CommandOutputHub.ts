@@ -231,7 +231,8 @@ export const make = Effect.gen(function* () {
           OrchestrationV2CommandOutputError
         > {
           yield* Queue.take(wake);
-          if (lost !== undefined) {
+          // A settlement already observed outranks losing the stream after it.
+          if (lost !== undefined && settled === undefined) {
             return yield* new OrchestrationV2CommandOutputError({
               threadId: target.threadId,
               message: "Lost the thread's event stream.",

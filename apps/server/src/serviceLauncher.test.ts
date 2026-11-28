@@ -167,7 +167,7 @@ const writeFakeRuntime = (
   childSource: string,
 ) =>
   Effect.gen(function* () {
-    const entryPath = path.join(versionDir, "t3");
+    const entryPath = path.join(versionDir, "wino");
     yield* fs.makeDirectory(versionDir, { recursive: true });
     yield* fs.writeFileString(entryPath, `#!${process.execPath}\n${childSource}`);
     yield* fs.chmod(entryPath, 0o755);
@@ -224,6 +224,7 @@ it.layer(NodeServices.layer)("service state persistence", (it) => {
     "trial exit",
     "failed trial start",
     "stop",
+    "stop during retry",
   ] as const)("waits for disk recovery during %s without losing the update lifecycle", (scenario) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -289,6 +290,7 @@ setInterval(() => {}, 1_000);
             "database probe error",
             "update handoff",
             "stop",
+            "stop during retry",
           ].includes(scenario)
             ? {}
             : { update: pending }),
@@ -301,8 +303,10 @@ setInterval(() => {}, 1_000);
         "database probe error",
         "pending update",
         "stop",
+        "stop during retry",
       ].includes(scenario);
       let recovered = false;
+      let retrying = false;
       const blocked = Promise.withResolvers<void>();
       const ready = Promise.withResolvers<void>();
       const probing = Promise.withResolvers<void>();
@@ -315,7 +319,10 @@ setInterval(() => {}, 1_000);
             toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
           });
           const capacity = vi.spyOn(NodeFSP, "statfs").mockImplementation(async (directory) => {
-            if (scenario === "stop" && directory === root) {
+            if (
+              (scenario === "stop" || (scenario === "stop during retry" && retrying)) &&
+              directory === root
+            ) {
               probing.resolve();
               await capacityResult.promise;
             }
@@ -365,7 +372,13 @@ setInterval(() => {}, 1_000);
           await running;
         }),
       );
-      if (scenario === "stop") {
+      if (scenario === "stop during retry") {
+        yield* Effect.promise(() => blocked.promise);
+        low = false;
+        retrying = true;
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_000));
+      }
+      if (scenario === "stop" || scenario === "stop during retry") {
         yield* Effect.promise(() => probing.promise);
         const stopping = launcher.stop("SIGTERM");
         capacityResult.resolve();

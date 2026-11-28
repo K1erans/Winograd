@@ -375,13 +375,17 @@ export function cancelOpenCodePromptAdmission(
 export const reconcileOpenCodePromptAdmissionStatus = Effect.fn(
   "reconcileOpenCodePromptAdmissionStatus",
 )(function* (
-  admission: Pick<ActiveOpenCodeTurn, "admissionGeneration" | "admissionPending">,
+  admission: Pick<
+    ActiveOpenCodeTurn,
+    "admissionGeneration" | "admissionPending" | "admissionStatusSequence"
+  >,
   generation: number,
   readStatus: Effect.Effect<"busy" | "idle" | "unknown">,
 ) {
   if (admission.admissionGeneration !== generation || !admission.admissionPending) {
     return "stale" as const;
   }
+  const statusSequence = admission.admissionStatusSequence;
   const status = yield* readStatus.pipe(
     Effect.timeoutOption("10 seconds"),
     Effect.map(Option.getOrElse(() => "unknown" as const)),
@@ -389,6 +393,8 @@ export const reconcileOpenCodePromptAdmissionStatus = Effect.fn(
   if (admission.admissionGeneration !== generation || !admission.admissionPending) {
     return "stale" as const;
   }
+  // A status event that arrived during the read is newer than the reply; admission stays pending.
+  if (admission.admissionStatusSequence !== statusSequence) return "superseded" as const;
   if (status !== "unknown") admission.admissionPending = false;
   return status;
 });
@@ -2416,7 +2422,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           generation: number,
         ) {
           while (promptAdmissionIsCurrent(state, turn, generation)) {
-            const statusSequence = turn.admissionStatusSequence;
             const status = yield* reconcileOpenCodePromptAdmissionStatus(
               turn,
               generation,
@@ -2446,10 +2451,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ) {
               return;
             }
-            if (turn.admissionStatusSequence !== statusSequence) {
-              turn.admissionPending = true;
-              continue;
-            }
+            if (status === "superseded") continue;
             if (status === "idle") {
               yield* finalizeTurn(state, turn, "completed");
               return;

@@ -948,6 +948,38 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each([
+    { label: "blocked", error: blocked() },
+    { label: "transient", error: transient() },
+  ])("goes available when a disconnect lands as a $label attempt fails", ({ error }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const disconnect = yield* Deferred.make<Effect.Effect<void>>();
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY).pipe(
+        Effect.provideService(ConnectionDriver.ConnectionDriver, {
+          ...(yield* ConnectionDriver.ConnectionDriver.pipe(Effect.provide(harness.dependencies))),
+          connect: () =>
+            Deferred.await(disconnect).pipe(Effect.flatten, Effect.andThen(Effect.fail(error))),
+        }),
+        Effect.provide(harness.dependencies),
+      );
+      yield* Deferred.succeed(disconnect, supervisor.disconnect);
+
+      const states = yield* SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.drop(1),
+        Stream.takeUntil((state) => state.phase === "available"),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* supervisor.connect;
+
+      const published = yield* Fiber.join(states);
+      expect(published.filter((state) => !state.desired).map((state) => state.phase)).toEqual([
+        "available",
+      ]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("retries a blocked connection when platform credentials change", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

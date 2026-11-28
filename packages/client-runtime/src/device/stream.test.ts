@@ -921,6 +921,38 @@ describe("WebRTC device streams", () => {
     client.stop();
   });
 
+  it("closes the MJPEG feed when Duo panels replace it", async () => {
+    const { client, events, peers, sockets, image } = setup("ios", { transport: "http" });
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    peers[0]!.connectionState = "failed";
+    peers[0]!.onconnectionstatechange?.();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(image.src).toBe(mjpegUrl);
+    const config = new TextEncoder().encode(
+      JSON.stringify({
+        width: 400,
+        height: 800,
+        orientation: "portrait",
+        supportsHingeAngle: true,
+      }),
+    );
+    const message = new Uint8Array(1 + config.length);
+    message[0] = 0x82;
+    message.set(config, 1);
+    sockets[0]!.onmessage?.({ data: message.buffer } as unknown as { data: string });
+    events.onCanvasVideo.mockClear();
+
+    const panel = { present: vi.fn(() => true) };
+    client.setDuoPanels({ cover: panel, inner: panel } as unknown as Parameters<
+      typeof client.setDuoPanels
+    >[0]);
+
+    expect(image.src).toBe("");
+    expect(events.onCanvasVideo).toHaveBeenCalledOnce();
+    client.stop();
+  });
+
   it.each(["http", "webrtc"])(
     "restarts the iOS WebRTC feed when Duo panels are cleared without WebCodecs (%s host)",
     async (transport) => {

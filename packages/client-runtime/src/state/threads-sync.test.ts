@@ -2766,6 +2766,46 @@ describe("EnvironmentThreads", () => {
     ),
   );
 
+  it.effect("does not publish a dropped session's buffered catch-up as live", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        completionMarker: true,
+        streamFor: (subscription) =>
+          subscription === 1
+            ? Stream.fromArray(
+                Array.from({ length: 40 }, (_, index) =>
+                  titleUpdated(`Title ${index}`, CACHED_SNAPSHOT_SEQUENCE + 1 + index),
+                ),
+              ).pipe(
+                Stream.rechunk(1),
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(sent, undefined)).pipe(Stream.drain),
+                ),
+                Stream.concat(Stream.never),
+              )
+            : Stream.concat(Stream.make(synchronized()), Stream.never),
+      });
+      yield* Deferred.await(sent);
+      // The session drops before its marker while its items still drain.
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+      yield* SubscriptionRef.set(harness.supervisorState, {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "backoff",
+        retryAt: 0,
+      });
+      yield* harness.replaceSession;
+      const titles: Array<string | undefined> = [];
+      yield* awaitThreadState(harness.observed, (value) => {
+        titles.push(Option.getOrNull(value.data)?.thread.title);
+        return value.status === "live";
+      });
+      expect(new Set(titles)).toEqual(new Set([BASE_PROJECTION.thread.title]));
+    }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 5)),
+  );
+
   it.effect("skips an unknown event type and resumes after it", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });

@@ -441,13 +441,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           error: Option.none(),
         },
   );
-  const setDisconnected = Effect.gen(function* () {
-    yield* Ref.set(awaitingCompletion, false);
-    yield* SubscriptionRef.update(state, (current) => ({
-      ...current,
-      status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
-    }));
-  });
   const setStreamError = (message: string) =>
     Ref.set(awaitingCompletion, false).pipe(
       Effect.andThen(
@@ -726,11 +719,29 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A new attempt drops the previous attempt's held and late items (unapplied, so its cursor
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
+  let attemptSession: unknown;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
       attempt = undefined;
       catchUp = [];
+    }),
+  );
+  // A dropped session's buffered items would otherwise land as "live" once the flag clears.
+  // The phase can arrive after the next session's attempt started, which must keep it.
+  const setDisconnected = applyLock.withPermits(1)(
+    Effect.gen(function* () {
+      if (
+        attemptSession !== Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.session))
+      ) {
+        attempt = undefined;
+        catchUp = [];
+      }
+      yield* Ref.set(awaitingCompletion, false);
+      yield* SubscriptionRef.update(state, (current) => ({
+        ...current,
+        status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
+      }));
     }),
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
@@ -1196,6 +1207,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           acceptDedupedBodies: true as const,
         };
         attempt = input;
+        attemptSession = session;
         return input;
       }),
       {

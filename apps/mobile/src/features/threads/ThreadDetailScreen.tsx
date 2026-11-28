@@ -559,8 +559,14 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
-  const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
-  if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
+  // Keyed by thread so a send abandoned by a thread switch cannot pin the next thread's lift.
+  const [sendingWithKeyboardThreadKey, setSendingWithKeyboardThreadKey] = useState<string | null>(
+    null,
+  );
+  if (sendingWithKeyboardThreadKey !== null && !isKeyboardVisible) {
+    setSendingWithKeyboardThreadKey(null);
+  }
+  const sendingWithKeyboard = sendingWithKeyboardThreadKey === selectedThreadKey;
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
   const composerBottomInset = useComposerBottomInset();
   const composerKeyboardOffset = composerBottomInset;
@@ -1365,10 +1371,13 @@ function ThreadDetailBody(
         !KeyboardController.isVisible()
       )
         return;
-      setSendingWithKeyboard(true);
+      setSendingWithKeyboardThreadKey(targetThreadKey);
       dismissingKeyboard = true;
     });
     if (messageId === null || scope.aborted) {
+      if (dismissingKeyboard) {
+        setSendingWithKeyboardThreadKey((key) => (key === targetThreadKey ? null : key));
+      }
       return messageId;
     }
 

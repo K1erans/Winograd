@@ -9853,10 +9853,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
+            // A steer reopens the turn and the prompt that next settles arms its own hold.
+            const armedSequence = context.promptSequence;
+            const holdsArmedPrompt = () =>
+              !context.finalized &&
+              context.promptSettled &&
+              context.promptSequence === armedSequence;
             let quietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
-              while (!context.finalized) {
+              while (holdsArmedPrompt()) {
                 quietSince = Math.max(quietSince, context.lastProgressAt);
                 const now = yield* Clock.currentTimeMillis;
                 const remaining = quietSince + timeoutMillis - now;
@@ -9864,13 +9870,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Effect.sleep(Duration.millis(remaining));
                   continue;
                 }
-                if (
-                  context.tools.values().some(isRunningCommand) &&
-                  !hasDeferredBackgroundWork(context, isRunningCommand)
-                ) {
-                  yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
-                  return;
-                }
+                // Under the permit so a steer is either fully applied or not yet started.
+                const expired = yield* runtimeCallbackPermit.withPermit(
+                  Effect.suspend(() =>
+                    holdsArmedPrompt() &&
+                    context.tools.values().some(isRunningCommand) &&
+                    !hasDeferredBackgroundWork(context, isRunningCommand)
+                      ? finalizeTurn(context, context.promptSettledStatus ?? "completed").pipe(
+                          Effect.as(true),
+                        )
+                      : Effect.succeed(false),
+                  ),
+                );
+                if (expired) return;
                 // Something else still holds the turn; count silence again once it clears.
                 quietSince = now;
               }

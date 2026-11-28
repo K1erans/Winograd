@@ -14,7 +14,7 @@ import {
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -98,7 +98,9 @@ function PairingForm({
   const pairingConnectionError = submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
-  const [scannerLocked, setScannerLocked] = useState(false);
+  // Refs, not state: the camera and submit controls can fire again before the next render.
+  const scannerLocked = useRef(false);
+  const submitting = useRef(false);
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
 
@@ -145,11 +147,11 @@ function PairingForm({
   };
 
   const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
+    if (scannerLocked.current) {
       return;
     }
 
-    setScannerLocked(true);
+    scannerLocked.current = true;
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
@@ -158,7 +160,7 @@ function PairingForm({
       setCodeInput(code);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
-      setScannerLocked(false);
+      scannerLocked.current = false;
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Dialog.alert(
@@ -168,18 +170,21 @@ function PairingForm({
           : gt("Scanned QR code was not recognized."),
       );
       setTimeout(() => {
-        setScannerLocked(false);
+        scannerLocked.current = false;
       }, 600);
     }
   };
 
   const handleSubmit = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
     const pairingUrl = buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
     onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
+    submitting.current = false;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
     void Haptics.notificationAsync(

@@ -332,6 +332,21 @@ describe("makeMcpAppHost", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("asks the app to tear down once and settles when the host is disposed meanwhile", async () => {
+    const { host, sent } = setup();
+    initialize(host);
+    sent.length = 0;
+    let settled = 0;
+    const first = host.teardown().then(() => settled++);
+    const second = host.teardown().then(() => settled++);
+    expect(sent.filter((message) => message.method === "ui/resource-teardown")).toHaveLength(1);
+
+    host.dispose();
+    await flush();
+    expect(settled).toBe(2);
+    await Promise.all([first, second]);
+  });
+
   it("switches display mode only to one both sides offer, and tells the app", async () => {
     const { host, sent } = setup();
     initialize(host, { availableDisplayModes: ["inline", "fullscreen"] });

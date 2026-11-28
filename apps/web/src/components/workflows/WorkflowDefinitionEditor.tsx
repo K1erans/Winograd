@@ -150,6 +150,9 @@ function Surface({
     setShown(fileOf(path, source, revision));
     setEdited(null);
     setProblems([]);
+    setWritten(false);
+    setFailure(null);
+    setSavedOnce(false);
     setStaleAt(null);
   };
   if (source !== seen) {
@@ -176,7 +179,10 @@ function Surface({
     const result = await save({ environmentId, input: { name, source: edited } });
     setSavingText(null);
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) setFailure(String(squashAtomCommandFailure(result)));
+      if (isAtomCommandInterrupted(result)) return;
+      setProblems([]);
+      setWritten(false);
+      setFailure(String(squashAtomCommandFailure(result)));
       return;
     }
     setProblems(result.value.problems);

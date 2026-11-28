@@ -576,7 +576,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
           if (options.onTermination) {
             yield* options.onTermination(error);
           }
-        }),
+        }).pipe(
+          // `terminationHandled` already sends callers to `terminationFailure`; never leave it open.
+          Effect.onInterrupt(() => {
+            const error = new AcpError.AcpTransportError({
+              detail: "The ACP connection closed while its termination was handled",
+              cause: "Protocol scope closed",
+            });
+            return Deferred.fail(terminationFailure, error).pipe(
+              Effect.andThen(failAllExtPending(error)),
+            );
+          }),
+        ),
         true,
       ] as const;
     }).pipe(Effect.flatten);

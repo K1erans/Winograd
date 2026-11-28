@@ -903,6 +903,10 @@ export const make = Effect.gen(function* () {
             runtimeConfigKey(desired) === runtimeConfigKey(config);
           if (!unchanged) {
             yield* Ref.set(restartDelayRef, 0);
+            yield* Ref.set(
+              notReadyChecksBeforeRestartRef,
+              CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART,
+            );
           }
           yield* Ref.set(desiredConfigRef, config);
           return yield* reconcileConfig(config);
