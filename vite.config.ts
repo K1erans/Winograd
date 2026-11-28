@@ -92,10 +92,63 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
 
 // Vite+ supports remote configuration before its published types include it.
 const cacheUrl = remoteCacheUrl(import.meta.dirname);
-const taskCacheConfig = {
-  scripts: false,
-  ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
+
+const taskCacheConfig = cacheUrl
+  ? { scripts: false, remote: { url: cacheUrl } }
+  : { scripts: false };
+
+const baseTestConfig = {
+  environment: "node",
+  // Fixture subprocesses must not inherit the outer task runner’s cache policy.
+  env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "" },
+  exclude: TEST_EXCLUDE,
+  hookTimeout: 60_000,
+  testTimeout: 60_000,
+  allowOnly: !process.env.CI,
+  // Flaky tests are fixed, not retried.
+  retry: 0,
+  fakeTimers: {
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "setImmediate",
+      "clearImmediate",
+      "Date",
+      "performance",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "requestIdleCallback",
+      "cancelIdleCallback",
+    ],
+  },
+  setupFiles: [
+    NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url)),
+    NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url)),
+    NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
+  ],
 };
+
+const testConfig = isRepoRootTestRun
+  ? {
+      ...baseTestConfig,
+      projects: [
+        ...TEST_CONFIG_PACKAGES,
+        {
+          extends: true,
+          test: {
+            name: "root",
+            exclude: [
+              ...TEST_EXCLUDE,
+              ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
+              "native/kde-snap-shot/**",
+            ],
+          },
+        },
+      ],
+    }
+  : baseTestConfig;
 
 export default defineConfig({
   run: {
@@ -116,60 +169,7 @@ export default defineConfig({
       "~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url)),
     },
   },
-  test: {
-    environment: "node",
-    // Fixture subprocesses must not inherit the outer task runner’s cache policy.
-    env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "" },
-    exclude: TEST_EXCLUDE,
-    hookTimeout: 60_000,
-    testTimeout: 60_000,
-    allowOnly: !process.env.CI,
-    // Flaky tests are fixed, not retried.
-    retry: 0,
-    fakeTimers: {
-      toFake: [
-        "setTimeout",
-        "clearTimeout",
-        "setInterval",
-        "clearInterval",
-        "setImmediate",
-        "clearImmediate",
-        "Date",
-        "performance",
-        "requestAnimationFrame",
-        "cancelAnimationFrame",
-        "requestIdleCallback",
-        "cancelIdleCallback",
-      ],
-    },
-    setupFiles: [
-      NodeURL.fileURLToPath(
-        new URL("./packages/shared/src/testing/longTempDir.ts", import.meta.url),
-      ),
-      NodeURL.fileURLToPath(
-        new URL("./packages/shared/src/testing/providerEnv.ts", import.meta.url),
-      ),
-      NodeURL.fileURLToPath(new URL("./packages/shared/src/testing/gitEnv.ts", import.meta.url)),
-    ],
-    ...(isRepoRootTestRun
-      ? {
-          projects: [
-            ...TEST_CONFIG_PACKAGES,
-            {
-              extends: true,
-              test: {
-                name: "root",
-                exclude: [
-                  ...TEST_EXCLUDE,
-                  ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
-                  "native/kde-snap-shot/**",
-                ],
-              },
-            },
-          ],
-        }
-      : {}),
-  },
+  test: testConfig,
   staged: {
     // In order, so lint reads the formatted file. CI lint failures cost a full round trip.
     "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
@@ -179,6 +179,18 @@ export default defineConfig({
   },
   fmt: {
     ignorePatterns: [
+      ".agent/**",
+      ".agents/**",
+      ".claude/**",
+      ".codex/**",
+      ".continue/**",
+      ".cursor/**",
+      ".gemini/**",
+      ".opencode/**",
+      ".pi/**",
+      ".roo/**",
+      ".windsurf/**",
+      "tools/oxlint/anti-slop/**",
       ".repos/**",
       "infra/task-cache/vendor/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
@@ -214,6 +226,18 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: [
+      ".agent/**",
+      ".agents/**",
+      ".claude/**",
+      ".codex/**",
+      ".continue/**",
+      ".cursor/**",
+      ".gemini/**",
+      ".opencode/**",
+      ".pi/**",
+      ".roo/**",
+      ".windsurf/**",
+      "tools/oxlint/anti-slop/**",
       ".repos",
       ".repos/**",
       "infra/task-cache/vendor/**",
@@ -231,7 +255,12 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
     ],
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
-    jsPlugins: ["./oxlint-plugin-t3code/index.ts", "@shadcn/lint"],
+    jsPlugins: [
+      "./oxlint-plugin-t3code/index.ts",
+      "@shadcn/lint",
+      { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },
+      { name: "anti-slop-effect", specifier: "./tools/oxlint/anti-slop/effect/index.ts" },
+    ],
     settings: {
       shadcn: { ui: "~/components/ui" },
     },
@@ -323,6 +352,29 @@ export default defineConfig({
       "t3code/prefer-effect-fn": "error",
       "t3code/require-centered-scroll-gutter": "error",
       "t3code/require-suppression-reason": "error",
+      "anti-slop/no-array-filter-map": "error",
+      "anti-slop/no-reduce-accumulator-copy": "error",
+      "anti-slop/no-chained-type-assertions": "error",
+      "anti-slop/no-conditional-empty-object-spread": "error",
+      "anti-slop/no-known-value-widening": "error",
+      "anti-slop/no-module-mocking": "error",
+      "anti-slop/no-object-parameters": "error",
+      "anti-slop/no-reflect-apply": "error",
+      "anti-slop/no-reflect-get": "error",
+      "anti-slop/no-runtime-typeof": "error",
+      "anti-slop/no-shape-in-symbol-names": "error",
+      "anti-slop/no-unknown-parameters": "error",
+      "anti-slop/no-unknown-returns": "error",
+      "anti-slop/no-unknown-type-aliases": "error",
+      "anti-slop/no-unsafe-dictionary-type": "error",
+      "anti-slop/no-widen-then-assert": "error",
+      "anti-slop/require-readable-spacing": "error",
+      "anti-slop/require-safety-comment-for-type-assertion": "error",
+      "anti-slop-effect/no-manual-effect-error-tag": "error",
+      "anti-slop-effect/no-manual-tag-comparison": "error",
+      "anti-slop-effect/no-manual-tagged-construction": "error",
+      "anti-slop-effect/no-service-constructor-imports": "error",
+      "anti-slop-effect/prefer-effect-match": "error",
     },
     overrides: [
       {
