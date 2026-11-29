@@ -27,6 +27,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import * as draftHeroTransition from "~/components/chat/draftHeroTransition";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -131,6 +132,8 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     },
   };
 });
+
+vi.mock(import("~/components/chat/draftHeroTransition"), { spy: true });
 
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
@@ -511,6 +514,64 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
   await expect.element(editor).toHaveTextContent("next draft");
   // With no text there is nothing to copy.
   expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+});
+
+it("a send that throws after it starts does not refuse the next send on that thread", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-send-throws");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-send-throws"),
+    });
+  using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  // The send rethrows to its caller, which leaves it unhandled; the test owns that rejection.
+  const rejections: unknown[] = [];
+
+  const onRejection = (event: PromiseRejectionEvent) => {
+    event.preventDefault();
+    rejections.push(event.reason);
+  };
+
+  window.addEventListener("unhandledrejection", onRejection);
+
+  using _rejections = {
+    [Symbol.dispose]: () => window.removeEventListener("unhandledrejection", onRejection),
+  };
+
+  // Docking the draft hero is the first step after the send marks itself in flight.
+  using _dock = vi
+    .spyOn(draftHeroTransition, "runMobileComposerTransition")
+    .mockImplementationOnce(() => {
+      throw new Error("dock failed");
+    });
+
+  await userEvent.click(editor);
+  await insertText("first try");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(rejections).toEqual([expect.objectContaining({ message: "dock failed" })]),
+  );
+  expect(launch.calls).toHaveLength(0);
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  launch.release();
 });
 
 it.each(["new", "existing"] as const)(

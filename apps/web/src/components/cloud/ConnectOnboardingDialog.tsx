@@ -197,11 +197,13 @@ function ConfiguredConnectOnboardingDialog() {
     (account: string | null) =>
       account !== null && openForAccount === account && isSignedIn === true && userId === account,
   );
+
   const latestLinkState = useStableCallback(() => controller.linkState);
 
   const applyPublishSelection = async () => {
     if (isApplying) return;
     const account = openForAccount;
+
     // Onboarding only turns approval on; turning it off stays in Settings. Publishing waits
     // for the save, so a failed save cannot leave the machine reachable without approval.
     if (requireDeviceApproval && !deviceApprovalRequired) {
@@ -213,14 +215,18 @@ function ConfiguredConnectOnboardingDialog() {
         ),
       );
       setIsApplying(false);
+
       if (!saved || !stillOpenFor(account)) return;
     }
     if (!canPublishOnEnvironment(primaryEnvironmentId)) {
       setStep("devices");
       return;
     }
+
     const linkState = latestLinkState();
+
     if (linkState.data === null || linkState.error !== null) return;
+
     // Onboarding only enables links; both toggles off must preserve existing links.
     if (!exposeEnvironment && !publishAgentActivity) {
       setStep("devices");
@@ -232,6 +238,7 @@ function ConfiguredConnectOnboardingDialog() {
       publish: publishAgentActivity,
     });
     setIsApplying(false);
+
     if (!ok || !stillOpenFor(account)) return;
     toastManager.add({
       type: "success",

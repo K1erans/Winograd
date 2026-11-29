@@ -365,6 +365,7 @@ layer("CommandOutputHub", (it) => {
       const threadId = yield* seedThread;
       yield* writeCommandItem(threadId, { status: "running", output: "working\n" });
       const eventSink = yield* EventSink.EventSinkV2;
+
       const hub = yield* CommandOutputHub.make.pipe(
         Effect.provideService(EventSink.EventSinkV2, {
           ...eventSink,
@@ -372,12 +373,15 @@ layer("CommandOutputHub", (it) => {
             eventSink.stream(input).pipe(Stream.take(1), Stream.concat(Stream.die("lost"))),
         }),
       );
+
       const frames = yield* Queue.unbounded<OrchestrationV2CommandOutputFrame>();
+
       const done = yield* hub.subscribe({ threadId, itemId: ITEM_ID }).pipe(
         Stream.runForEach((frame) => Queue.offer(frames, frame)),
         Effect.exit,
         Effect.forkScoped,
       );
+
       assert.equal((yield* Queue.take(frames)).running, true);
       yield* TestClock.adjust("1 second");
       yield* writeCommandItem(threadId, {

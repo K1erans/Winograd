@@ -525,6 +525,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       while (true) {
         if (stopped || connectionScope !== scope) return;
         yield* Effect.sleep(delay);
+
         // Re-arm the sentinel under the lock so a connection made meanwhile stays current.
         const result = yield* lock
           .withPermit(
@@ -627,6 +628,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
               const failedScope = connectionScope;
               connectionScope = null;
               if (failedScope) yield* Scope.close(failedScope, Exit.void);
+
               if (enabled) {
                 wantsAgent = false;
                 yield* provide(bootstrap(config, owner, "stop-agent")).pipe(Effect.ignore);

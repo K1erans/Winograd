@@ -221,6 +221,7 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useKeyboardSendLift } from "./useKeyboardSendLift";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
@@ -559,14 +560,7 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
-  // Keyed by thread so a send abandoned by a thread switch cannot pin the next thread's lift.
-  const [sendingWithKeyboardThreadKey, setSendingWithKeyboardThreadKey] = useState<string | null>(
-    null,
-  );
-  if (sendingWithKeyboardThreadKey !== null && !isKeyboardVisible) {
-    setSendingWithKeyboardThreadKey(null);
-  }
-  const sendingWithKeyboard = sendingWithKeyboardThreadKey === selectedThreadKey;
+  const keyboardSendLift = useKeyboardSendLift(selectedThreadKey, isKeyboardVisible);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
   const composerBottomInset = useComposerBottomInset();
   const composerKeyboardOffset = composerBottomInset;
@@ -1371,13 +1365,11 @@ function ThreadDetailBody(
         !KeyboardController.isVisible()
       )
         return;
-      setSendingWithKeyboardThreadKey(targetThreadKey);
+      keyboardSendLift.start(targetThreadKey);
       dismissingKeyboard = true;
     });
     if (messageId === null || scope.aborted) {
-      if (dismissingKeyboard) {
-        setSendingWithKeyboardThreadKey((key) => (key === targetThreadKey ? null : key));
-      }
+      if (dismissingKeyboard) keyboardSendLift.abandon(targetThreadKey);
       return messageId;
     }
 
@@ -1595,7 +1587,7 @@ function ThreadDetailBody(
                   onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                   keyboardOffset={composerKeyboardOffset}
-                  sendingWithKeyboard={sendingWithKeyboard}
+                  sendingWithKeyboard={keyboardSendLift.sendingWithKeyboard}
                   fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                   contentBottomInset={
                     questionInFlow

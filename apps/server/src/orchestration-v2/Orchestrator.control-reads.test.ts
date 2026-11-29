@@ -1984,10 +1984,12 @@ it.effect("a first message on an imported native thread records the run as its f
       createdBy: "user",
       creationSource: "web",
     });
+
     const { runs, providerThreads } = yield* projections.getThreadRecords(threadId, [
       "runs",
       "providerThreads",
     ]);
+
     assert.equal(providerThreads.length, 1);
     assert.deepEqual(
       [providerThreads[0]!.firstRunOrdinal, providerThreads[0]!.lastRunOrdinal],

@@ -1254,6 +1254,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         continue;
       }
+
       // A disconnect that raced the failure owns the next state, not the failure.
       if (!(yield* Ref.get(intent)).desired) {
         continue;

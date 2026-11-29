@@ -211,6 +211,7 @@ describe("makeKeyedCoalescingWorker", () => {
     Effect.gen(function* () {
       const scope = yield* Scope.make();
       const started = yield* Deferred.make<void>();
+
       const worker = yield* makeKeyedCoalescingWorker<string, string, never, never>({
         merge: (_current, next) => next,
         process: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),

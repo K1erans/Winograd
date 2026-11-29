@@ -372,12 +372,14 @@ setInterval(() => {}, 1_000);
           await running;
         }),
       );
+
       if (scenario === "stop during retry") {
         yield* Effect.promise(() => blocked.promise);
         low = false;
         retrying = true;
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(30_000));
       }
+
       if (scenario === "stop" || scenario === "stop during retry") {
         yield* Effect.promise(() => probing.promise);
         const stopping = launcher.stop("SIGTERM");

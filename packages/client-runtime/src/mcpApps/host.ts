@@ -483,8 +483,10 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
         // listening; the spec only asks for teardown after it.
         if (disposed || !initialized) {
           endTeardown();
+
           return;
         }
+
         hostRequests.set(id, endTeardown);
         timer = setTimeout(endTeardown, TEARDOWN_TIMEOUT_MS);
         post({ jsonrpc: "2.0", id, method: "ui/resource-teardown", params: {} });

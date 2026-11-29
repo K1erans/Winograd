@@ -299,6 +299,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // Server items and deferred link fills both read the snapshot and write it back; one at a
   // time, so neither can overwrite what the other wrote in between.
   const snapshotWriteLock = yield* Semaphore.make(1);
+
   // A dropped session's buffered items would otherwise land as "live" once the flag clears.
   // The phase can arrive after the next session subscribed, which must keep its items.
   const setDisconnected = Effect.gen(function* () {

@@ -9857,12 +9857,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const timeoutMillis = Duration.toMillis(hold.timeout);
             const isRunningCommand = (tool: AcpToolCallState) =>
               toolStatus(tool.status) === "running" && hold.isCommand(tool);
+
             // A steer reopens the turn and the prompt that next settles arms its own hold.
             const armedSequence = context.promptSequence;
+
             const holdsArmedPrompt = () =>
               !context.finalized &&
               context.promptSettled &&
               context.promptSequence === armedSequence;
+
             let quietSince = yield* Clock.currentTimeMillis;
             // Armed even without a command yet: a pending reply can still start one.
             yield* Effect.gen(function* () {
@@ -9874,6 +9877,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Effect.sleep(Duration.millis(remaining));
                   continue;
                 }
+
                 // Under the permit so a steer is either fully applied or not yet started.
                 const expired = yield* runtimeCallbackPermit.withPermit(
                   Effect.suspend(() =>
@@ -9886,6 +9890,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       : Effect.succeed(false),
                   ),
                 );
+
                 if (expired) return;
                 // Something else still holds the turn; count silence again once it clears.
                 quietSince = now;
@@ -10987,6 +10992,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.promptSettledStatus = null;
                   context.backgroundFinalizeGeneration += 1;
                   yield* options.testHooks?.onSteerAdmitted?.() ?? Effect.void;
+
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );

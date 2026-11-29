@@ -2474,6 +2474,7 @@ describe("PreviewManager", () => {
           toJPEG: () => Buffer.from("frame"),
           getSize: () => ({ width: 100, height: 80 }),
         }));
+
         fromId.mockReturnValue(makeTestPreviewWebContents(capturePage, 42));
         yield* manager.createTab("tab_close_navigate");
         yield* manager.registerWebview("tab_close_navigate", 42);
@@ -2489,9 +2490,11 @@ describe("PreviewManager", () => {
               )
             : Effect.void,
         );
+
         const closeFiber = yield* manager
           .closeTab("tab_close_navigate")
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         yield* Deferred.await(closedEmitting);
         yield* manager.navigate("tab_close_navigate", "https://example.com/");
         yield* Deferred.succeed(finishClose, undefined);

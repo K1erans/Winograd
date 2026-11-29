@@ -603,7 +603,9 @@ export const make = Effect.gen(function* () {
     allowDowngrade = false,
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
+
     if (yield* desktopState.isQuitting) return false;
+
     if (!(yield* Ref.get(updaterConfiguredRef))) return false;
 
     const state = yield* Ref.get(updateStateRef);
@@ -874,10 +876,12 @@ export const make = Effect.gen(function* () {
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
+
       // A quit that began during the install keeps its backends stopped.
       const instances = stillInstalling
         ? (yield* pool.list).filter((instance) => runningInstances.includes(instance))
         : [];
+
       const restartExit = yield* Effect.forEach(instances, (instance) => instance.start, {
         concurrency: "unbounded",
         discard: true,
@@ -929,8 +933,10 @@ export const make = Effect.gen(function* () {
         if (admission === "refused") {
           return { accepted: false, completed: false, failed: false };
         }
+
         if (!(yield* desktopState.beginUpdateInstall)) {
           yield* finishUpdateAction("install");
+
           return { accepted: false, completed: false, failed: false };
         }
 
@@ -1237,6 +1243,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           const state = yield* Ref.get(updateStateRef);
+
           // A download this service no longer runs (interrupted, or from a track switched away
           // from) keeps reporting; only update-downloaded may change the state it left behind.
           if (state.status !== "downloading") return;

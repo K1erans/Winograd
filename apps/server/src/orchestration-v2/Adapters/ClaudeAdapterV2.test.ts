@@ -6996,12 +6996,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       let resultDuringOffer: (
         message: SDKUserMessage,
       ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError> = () => Effect.void;
+
       const harness = yield* makeWakeHarnessWithOptions({
         offer: (message) =>
           message.priority === "next"
             ? Effect.suspend(() => resultDuringOffer(message))
             : Effect.void,
       });
+
       resultDuringOffer = () =>
         harness
           .offerAndWait(
@@ -7025,6 +7027,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const attemptId = RunAttemptId.make("attempt-steer-offer-failed");
+
       const input = makeClaudeTestTurnInput({
         threadId: harness.threadId,
         providerThread: harness.providerThread,
@@ -7033,7 +7036,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         text: "Run the slow build.",
         attachments: [],
       });
+
       yield* harness.runtime.startTurn(input);
+
       const steered = yield* harness.runtime
         .steerTurn({
           threadId: harness.threadId,
@@ -7052,6 +7057,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         })
         .pipe(Effect.exit);
+
       assert.isTrue(Exit.isFailure(steered));
       yield* harness.awaitTerminal(1);
       assert.equal(harness.terminalEvents()[0]?.status, "completed");

@@ -153,9 +153,11 @@ let pendingDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   readonly context: string;
 } | null = null;
+
 // Every device registration (queued, refresh, preference change) sends a full payload, so
 // they run one at a time; otherwise an older payload can land last and overwrite a newer one.
 let deviceRegistrationLock = Semaphore.makeUnsafe(1);
+
 // Preference changes reach the relay before they are saved locally; registrations in that
 // window must send the requested value, not the stale stored one.
 let requestedPreferences: Partial<Preferences> = {};
@@ -331,6 +333,7 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
       token?.type === Platform.OS && typeof token.data === "string" && token.data.trim().length > 0
         ? token.data.trim()
         : null;
+
     if (lookedUpPushToken) {
       lastNativePushToken = lookedUpPushToken;
     }
@@ -717,7 +720,9 @@ const registerDeviceNow = Effect.fn("remoteRegistration.registerDevice")(functio
       ),
     ),
   ]);
+
   const preferences: Preferences = { ...storedPreferences, ...requestedPreferences };
+
   if (expectedGeneration !== deviceRegistrationGeneration) return;
   if (relayTokenProvider && relayTokenProviderIdentity) {
     configureAndroidAgentNotifications(
@@ -726,7 +731,9 @@ const registerDeviceNow = Effect.fn("remoteRegistration.registerDevice")(functio
       preferences.liveActivitiesEnabled !== false,
     );
   }
+
   const pushTokenRegistration = yield* nativePushTokenRegistration(input.observedPushToken);
+
   const bundleId =
     Platform.OS === "android"
       ? Constants.expoConfig?.android?.package?.trim()
@@ -835,6 +842,7 @@ export function refreshAgentAwarenessRegistration(): Effect.Effect<
 > {
   return Effect.suspend(() => {
     const generation = deviceRegistrationGeneration;
+
     return registerDevice({}, generation).pipe(
       Effect.catch((error) =>
         Effect.sync(() => {
@@ -854,6 +862,7 @@ export function updateAgentAwarenessRegistrationPreferences(
   return Effect.suspend(() => {
     const generation = deviceRegistrationGeneration;
     requestedPreferences = { ...requestedPreferences, ...preferencesOverride };
+
     return registerDevice({}, generation).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
@@ -996,6 +1005,7 @@ const registerLiveActivityPushTokenValue = Effect.fn(
     deviceId,
     activityPushToken: input.activityPushToken,
   });
+
   // An account switch clears accepted tokens; a registration that finishes after it was made
   // for the previous account and must not stop the new account from registering this token.
   if (registered && generation === deviceRegistrationGeneration) {

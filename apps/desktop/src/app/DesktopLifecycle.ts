@@ -199,6 +199,7 @@ function quitFromSignal(
     void runEffect(exitIfShutdownStalled(quit, signal));
     return;
   }
+
   // Electron's updater already owns the quit; waiting on our shutdown would cancel it.
   if (quit.phase === "allowed") return;
   void runEffect(
@@ -207,6 +208,7 @@ function quitFromSignal(
       const electronApp = yield* ElectronApp.ElectronApp;
       const state = yield* DesktopState.DesktopState;
       const wasQuitting = yield* state.beginQuit;
+
       if (wasQuitting) return;
       yield* startWaitingForShutdown(quit);
       yield* logLifecycleInfo("process signal received", { signal });
@@ -289,6 +291,7 @@ export const make = DesktopLifecycle.of({
       void runEffect(
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
+
           if (yield* state.isQuitting) return;
           yield* desktopWindow.activate;
         }).pipe(Effect.withSpan("desktop.lifecycle.activate")),
@@ -299,6 +302,7 @@ export const make = DesktopLifecycle.of({
         Effect.gen(function* () {
           const app = yield* ElectronApp.ElectronApp;
           const state = yield* DesktopState.DesktopState;
+
           if (environment.platform !== "darwin" && !(yield* state.isQuitting)) {
             yield* app.quit;
           }

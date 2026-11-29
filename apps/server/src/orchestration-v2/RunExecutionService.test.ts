@@ -5112,6 +5112,88 @@ it.effect.each([
   }),
 );
 
+it.effect("arms no idle flush timer after ingestion closes while a batched snapshot runs", () =>
+  Effect.gen(function* () {
+    const key = "idle-flush-after-close";
+    const ids = backgroundScenarioIds(key);
+    const providerEvents = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const clock = yield* Clock.Clock;
+    const ingestionFiber = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+    const scheduling = yield* Deferred.make<void>();
+    const releaseScheduling = yield* Deferred.make<void>();
+    const snapshotCommitted = yield* Deferred.make<void>();
+    // Clock reads on the commit worker after its snapshot was written: the first is the idle
+    // flush scheduling its timer, the next comes after the snapshot's ingestion returned.
+    let workerReads: { readonly fiberId: number; count: number } | undefined;
+    let firedTimers = 0;
+
+    const scenario = yield* runBackgroundItemScenario(key, () => Stream.fromQueue(providerEvents), {
+      batched: true,
+      onIngest: (event, write) =>
+        Effect.gen(function* () {
+          if (event.type === "subagent.updated")
+            yield* Deferred.succeed(ingestionFiber, yield* Effect.fiber);
+
+          if (event.type === "message.updated" && write.inSharedCommit)
+            workerReads = { fiberId: yield* Effect.fiberId, count: 0 };
+        }),
+    }).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        currentTimeMillis: Effect.gen(function* () {
+          const fiberId = yield* Effect.fiberId;
+
+          if (workerReads?.fiberId === fiberId) {
+            workerReads.count++;
+
+            if (workerReads.count === 1) {
+              yield* Deferred.succeed(scheduling, undefined);
+              yield* Deferred.await(releaseScheduling);
+            } else if (workerReads.count === 2) {
+              yield* Deferred.succeed(snapshotCommitted, undefined);
+            }
+          }
+
+          return yield* clock.currentTimeMillis;
+        }),
+        sleep: (duration) =>
+          clock.sleep(duration).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                firedTimers++;
+              }),
+            ),
+          ),
+      }),
+      Effect.forkChild,
+    );
+
+    yield* Queue.offer(providerEvents, subagentEvent(ids, "running"));
+    const ingestion = yield* Deferred.await(ingestionFiber);
+    yield* Queue.offer(
+      providerEvents,
+      streamedMessageEvent({
+        id: `message:${key}`,
+        threadId: ids.threadId,
+        runId: ids.runId,
+        role: "assistant",
+        text: "First.\n\nStill writing",
+        streaming: true,
+      }),
+    );
+    // The held tail's idle flush is mid-scheduling on the commit worker.
+    yield* Deferred.await(scheduling);
+    // Shutdown interrupts ingestion; job.cancel does not wait for the snapshot already running.
+    yield* Fiber.interrupt(ingestion);
+    yield* Fiber.join(scenario);
+    yield* Deferred.succeed(releaseScheduling, undefined);
+    yield* Deferred.await(snapshotCommitted);
+
+    yield* TestClock.adjust("2 seconds");
+    assert.strictEqual(firedTimers, 0, "no idle flush timer may outlive closed ingestion");
+  }),
+);
+
 const heldChildText = "partial response";
 
 function childAssistantSnapshot(

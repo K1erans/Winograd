@@ -3048,6 +3048,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             let context: ActiveCursorTurn | null = null;
             // Set only once buffered deltas are handled, so a late delta cannot skip or pass them.
             let liveContext: ActiveCursorTurn | null = null;
+
             // A send-time set replaces the create-time set, so the workspace servers go only here and are
             // read again each turn from mcp.json and mcp-disabled.json; both merge with settingSources.
             const turnMcpServers = {
@@ -3075,8 +3076,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   Effect.suspend(() => {
                     if (liveContext === null) {
                       pendingUpdates.push(update);
+
                       return Effect.void;
                     }
+
                     return handleInteractionUpdate(liveContext, update);
                   }),
                 onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
@@ -3160,10 +3163,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               updatedAt: startedAt,
             });
             let buffered = pendingUpdates.shift();
+
             while (buffered !== undefined) {
               yield* handleInteractionUpdate(context, buffered);
               buffered = pendingUpdates.shift();
             }
+
             liveContext = context;
 
             yield* sdkRun.wait.pipe(
@@ -3529,6 +3534,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   }),
                 ),
               );
+
               const stopped = yield* Deferred.await(context.completed).pipe(
                 Effect.timeoutOption("10 seconds"),
               );

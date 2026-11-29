@@ -10,6 +10,7 @@ const { Children, harness } = vi.hoisted(() => ({
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
     cameraGranted: false,
+    // SAFETY: only widens undefined to the optional handler type the camera mock assigns.
     onBarcodeScanned: undefined as ((result: { readonly data: string }) => void) | undefined,
   },
 }));
@@ -39,6 +40,7 @@ vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: f
 vi.mock("expo-camera", () => ({
   CameraView: (props: { onBarcodeScanned: (result: { readonly data: string }) => void }) => {
     harness.onBarcodeScanned = props.onBarcodeScanned;
+
     return null;
   },
   useCameraPermissions: () => [harness.cameraGranted ? { granted: true } : null, vi.fn()],
@@ -169,6 +171,7 @@ it("splits a pasted pairing link and preserves the code during address edits", (
 });
 
 it("shows one alert for a burst of unreadable QR frames", () => {
+  // SAFETY: React reads this optional global flag, which globalThis's type does not declare.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
   harness.pendingConnectionError = null;
@@ -191,6 +194,7 @@ it("shows one alert for a burst of unreadable QR frames", () => {
 });
 
 it("connects once when submit fires twice before the next render", async () => {
+  // SAFETY: React reads this optional global flag, which globalThis's type does not declare.
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("__DEV__", false);
   harness.pendingConnectionError = null;

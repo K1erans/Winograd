@@ -231,6 +231,7 @@ export const make = Effect.gen(function* () {
           OrchestrationV2CommandOutputError
         > {
           yield* Queue.take(wake);
+
           // A settlement already observed outranks losing the stream after it.
           if (lost !== undefined && settled === undefined) {
             return yield* new OrchestrationV2CommandOutputError({

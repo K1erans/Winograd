@@ -754,6 +754,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* link.inFlight.settled(row.run_id);
       // The body may have run its own `onEnd` just as the run was cancelled: once is enough.
       const steps = yield* store.steps(row.run_id);
+
       if (steps.some((step) => step.name === END_STEP && step.status === "completed")) return;
       yield* store.stepStarted(row.run_id, END_STEP, "step");
       const payloadCodec = Schema.toCodecJson(definition.payload);
@@ -761,6 +762,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       yield* decode(row.input_json === null ? null : WorkflowStore.jsonValue(row.input_json)).pipe(
         Effect.flatMap((input) =>
           withoutRoutineSpans(
+            // SAFETY: input was decoded by this definition's own payload codec, the payload type
+            // `workflow` checked its onEnd against.
             onEnd(input as never, {
               id: row.run_id,
               outcome: "cancelled",

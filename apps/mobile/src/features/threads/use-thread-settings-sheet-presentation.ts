@@ -65,10 +65,12 @@ export function useThreadSettingsSheetPresentation(input: {
       if (!isActiveRef.current || openingIdRef.current !== openingId) {
         return;
       }
+
       // The editor left during the frame; present nothing, but leave a state open() can leave again.
       if (editorRef.current === null) {
         isActiveRef.current = false;
         setPhase("closed");
+
         return;
       }
       setPhase("visible");

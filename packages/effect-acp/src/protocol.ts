@@ -583,6 +583,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
               detail: "The ACP connection closed while its termination was handled",
               cause: "Protocol scope closed",
             });
+
             return Deferred.fail(terminationFailure, error).pipe(
               Effect.andThen(failAllExtPending(error)),
             );

@@ -955,6 +955,7 @@ describe("EnvironmentSupervisor", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const disconnect = yield* Deferred.make<Effect.Effect<void>>();
+
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY).pipe(
         Effect.provideService(ConnectionDriver.ConnectionDriver, {
           ...(yield* ConnectionDriver.ConnectionDriver.pipe(Effect.provide(harness.dependencies))),
@@ -963,6 +964,7 @@ describe("EnvironmentSupervisor", () => {
         }),
         Effect.provide(harness.dependencies),
       );
+
       yield* Deferred.succeed(disconnect, supervisor.disconnect);
 
       const states = yield* SubscriptionRef.changes(supervisor.state).pipe(
@@ -971,6 +973,7 @@ describe("EnvironmentSupervisor", () => {
         Stream.runCollect,
         Effect.forkChild({ startImmediately: true }),
       );
+
       yield* supervisor.connect;
 
       const published = yield* Fiber.join(states);

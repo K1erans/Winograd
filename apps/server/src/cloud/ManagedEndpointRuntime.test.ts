@@ -1231,12 +1231,15 @@ describe("CloudManagedEndpointRuntime", () => {
     Effect.gen(function* () {
       const killed: Array<number> = [];
       let nextPid = 900;
+
       const httpClient = HttpClient.make((request) =>
         Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
       );
+
       const spawner = ChildProcessSpawner.make(() =>
         Effect.gen(function* () {
           const pid = nextPid++;
+
           const handle = makeHandle({
             pid,
             onKill: () => {
@@ -1249,15 +1252,19 @@ describe("CloudManagedEndpointRuntime", () => {
               ),
             ).pipe(Stream.concat(Stream.never)),
           });
+
           yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
+
           return handle;
         }),
       );
+
       const runtime = yield* buildCloudManagedEndpointRuntime(
         spawner,
         layerRelayClientAvailable,
         httpClient,
       );
+
       yield* runtime.applyConfig({ providerKind: "cloudflare_tunnel", connectorToken: "token-1" });
       yield* Stream.runHead(runtime.tunnelConnected);
       yield* TestClock.adjust(Duration.seconds(6 * 30));

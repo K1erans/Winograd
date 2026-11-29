@@ -4938,6 +4938,7 @@ describe("OpenCodeAdapterV2", () => {
         admissionPending: true,
         admissionStatusSequence: 0,
       };
+
       assert.equal(
         yield* reconcileOpenCodePromptAdmissionStatus(admission, 4, Effect.succeed("unknown")),
         "unknown",
@@ -4967,11 +4968,13 @@ describe("OpenCodeAdapterV2", () => {
         admissionPending: true,
         admissionStatusSequence: 0,
       };
+
       const status = yield* reconcileOpenCodePromptAdmissionStatus(
         admission,
         4,
         Effect.sync(() => {
           admission.admissionStatusSequence += 1;
+
           return "idle" as const;
         }),
       );
@@ -4988,6 +4991,7 @@ describe("OpenCodeAdapterV2", () => {
         admissionPending: true,
         admissionStatusSequence: 0,
       };
+
       const status = yield* Deferred.make<"idle" | "busy" | "unknown">();
       const fiber = yield* reconcileOpenCodePromptAdmissionStatus(
         admission,

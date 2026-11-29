@@ -346,6 +346,7 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
+import { useThreadFeedLanding } from "./useThreadFeedLanding";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
@@ -3794,11 +3795,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   const feedThreadKey = scopedThreadKey(props.environmentId, props.threadId);
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
-  const [landedListKey, setLandedListKey] = useState<string | null>(null);
-  // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
-  // still leave it hundreds of points short of the end; isAtEnd stays true through that.
-  const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
-  const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const landing = useThreadFeedLanding(feedThreadKey, props.feed.length > 0);
+  const { settling } = landing;
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -3807,7 +3805,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ready &&
       (state.distanceFromEnd <= 2 || !state.isFollowingEnd || props.jumpToMessageId)
     ) {
-      setLandedListKey(feedThreadKey);
+      landing.land();
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
@@ -3836,13 +3834,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       for (const stop of stops) stop();
     };
   }, [listRef, handleMetricsChange]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the landing fallback timer when the feed unmounts
-  useEffect(
-    () => () => {
-      if (landingFallback.current !== null) clearTimeout(landingFallback.current);
-    },
-    [],
-  );
   const [workGroupScrollPositions] = useState(
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
@@ -4391,9 +4382,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onReady={() => {
               setLoadedListKey(feedThreadKey);
               reportMetrics(true);
-              // Never leave the feed hidden if end following stalls short of the end.
-              if (landingFallback.current !== null) clearTimeout(landingFallback.current);
-              landingFallback.current = setTimeout(() => setLandedListKey(feedThreadKey), 1000);
+              landing.armFallback();
             }}
             onLayout={handleMetricsChange}
             onItemSizeChanged={handleItemSizeChanged}

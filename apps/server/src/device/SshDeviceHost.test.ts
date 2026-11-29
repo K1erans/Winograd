@@ -12,6 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
@@ -497,17 +498,23 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
     let failForwards = false;
     let hubAnswers = true;
     const statuses: string[] = [];
+
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
+        if (!ChildProcess.isStandardCommand(command))
+          return yield* Effect.die("Unexpected command");
         const forwarding = command.args.includes("-L");
+
         if (forwarding && failForwards)
           return yield* PlatformError.systemError({
+            // systemError is Effect's own constructor; its options name the SystemError tag.
+            // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction
             _tag: "AlreadyExists",
             module: "ChildProcess",
             method: "spawn",
             description: "Port already bound",
           });
+
         if (forwarding) {
           forwards++;
           yield* Effect.addFinalizer(() =>
@@ -516,6 +523,7 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
             }),
           );
         }
+
         const output = JSON.stringify({
           nodePath: "/node",
           platforms: [{ platform: "ios", available: true }],
@@ -523,6 +531,7 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
           hubToken: "hub-token",
           helpers: { serveSimAxSettings: null, serveSimCli: null },
         });
+
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(123),
           stdout: Stream.make(new TextEncoder().encode(output)),
@@ -538,6 +547,7 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
         });
       }),
     );
+
     const host = yield* SshDeviceHost.make(
       { kind: "ssh", id: "test", label: "Test", target: "test.example" },
       undefined,
@@ -566,6 +576,7 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
         ),
       ),
     );
+
     yield* host.ensureReady(() => Effect.void);
     hubAnswers = false;
     failForwards = true;

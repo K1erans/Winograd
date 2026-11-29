@@ -390,6 +390,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
             Effect.gen(function* () {
               const flow = yield* requireFlow(owner, input.flowId);
               const callback = flow.pending?.respond;
+
               if (
                 flow.pending?.interaction.id !== input.interactionId ||
                 flow.pending.interaction.type !== input.response.type ||
@@ -436,6 +437,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           const flow = yield* requireFlow(owner, input.flowId);
           const interaction = flow.pending?.interaction;
           const complete = flow.pending?.complete;
+
           if (interaction?.type !== "browser" || !interaction.acceptsCallback || !complete)
             return yield* new ProviderSetupError({
               instanceId: options.instanceId,
@@ -443,6 +445,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
               detail: "This sign-in does not accept a redirect URL.",
             });
           yield* complete(input.callbackUrl);
+
           return snapshot.value.state;
         }),
       ),

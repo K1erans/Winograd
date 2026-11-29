@@ -5352,10 +5352,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 if (state.active !== turn || turn.heldEnd === undefined) return false;
                 markUnsettled(state);
                 yield* finishTurn(state, { status: "interrupted" });
+
                 return true;
               }),
             );
+
             if (finished) yield* cancelStrandedSteers(state);
+
             return;
           }
           if (!reply.value.interrupted && state.active === turn && turn.unsent) {

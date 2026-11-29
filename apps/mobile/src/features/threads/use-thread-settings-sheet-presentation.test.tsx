@@ -13,16 +13,21 @@ it("can open again after the editor leaves before the sheet presents", () => {
   const frames: Array<FrameRequestCallback> = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     frames.push(callback);
+
     return frames.length;
   });
   const onPresent = vi.fn();
   const editorRef = { current: null };
   let presentation: ReturnType<typeof useThreadSettingsSheetPresentation> | undefined;
+
   function Composer() {
     presentation = useThreadSettingsSheetPresentation({ editorRef, onPresent });
+
     return null;
   }
+
   const root = createRoot(document.createElement("div"));
+
   try {
     act(() => root.render(<Composer />));
     act(() => presentation!.open());

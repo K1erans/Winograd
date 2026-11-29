@@ -1348,6 +1348,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const { stdio, input } = yield* makeInMemoryStdio();
       const classifying = yield* Deferred.make<void>();
       const protocolScope = yield* Scope.make();
+
       const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
         stdio,
         terminationError: Deferred.succeed(classifying, undefined).pipe(
@@ -1355,6 +1356,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         ),
         serverRequestMethods: new Set(),
       }).pipe(Scope.provide(protocolScope));
+
       yield* Queue.end(input);
       yield* Deferred.await(classifying);
       yield* Scope.close(protocolScope, Exit.void);
@@ -1362,6 +1364,7 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       const error = yield* transport
         .notify("session/cancel", { sessionId: "session-1" })
         .pipe(Effect.flip);
+
       assert.instanceOf(error, AcpError.AcpTransportError);
     }),
   );

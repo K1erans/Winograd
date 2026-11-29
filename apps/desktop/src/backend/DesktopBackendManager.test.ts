@@ -783,6 +783,73 @@ describe("DesktopBackendManager", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("ignores readiness that arrives after stop marked the run", () =>
+    Effect.gen(function* () {
+      const callbacks: Array<string> = [];
+      const runScope = yield* Deferred.make<Scope.Scope>();
+      const awaitingExit = yield* Deferred.make<void>();
+      const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const closing = yield* Deferred.make<void>();
+      const finishClosing = yield* Deferred.make<void>();
+
+      const instance = yield* makeTestInstance({
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(runScope, yield* Scope.Scope);
+              yield* Scope.addFinalizer(
+                yield* Scope.Scope,
+                Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0)),
+              );
+
+              return makeProcess({
+                // The backend announces readiness a second after it starts.
+                getOutputFd: (fd) =>
+                  fd === 5
+                    ? Stream.fromEffect(Effect.sleep(Duration.seconds(1))).pipe(
+                        Stream.flatMap(() => readyControlChannel(fd)),
+                      )
+                    : Stream.empty,
+                // Awaited only once the readiness probe has been forked into the run scope.
+                exitCode: Deferred.succeed(awaitingExit, undefined).pipe(
+                  Effect.andThen(Deferred.await(exit)),
+                ),
+              });
+            }),
+          ),
+        ),
+        onReady: Effect.sync(() => {
+          callbacks.push("ready");
+        }),
+        onShutdown: Effect.sync(() => {
+          callbacks.push("shutdown");
+        }),
+      });
+
+      yield* instance.start;
+      yield* Deferred.await(awaitingExit);
+      // A slow first finalizer holds the run scope open, so the readiness probe outlives the
+      // stop request, as it does whenever readiness lands between the two.
+      yield* Scope.addFinalizer(
+        yield* Deferred.await(runScope),
+        Deferred.succeed(closing, undefined).pipe(Effect.andThen(Deferred.await(finishClosing))),
+      );
+      const stopFiber = yield* instance.stop().pipe(Effect.forkChild);
+      yield* Deferred.await(closing);
+
+      // Waking the announcement runs the probe and its readiness handler to completion.
+      yield* TestClock.adjust(Duration.seconds(1));
+      const duringStop = yield* instance.snapshot;
+
+      yield* Deferred.succeed(finishClosing, undefined);
+      yield* Fiber.join(stopFiber);
+      assert.isFalse(duringStop.ready);
+      assert.isFalse((yield* instance.snapshot).ready);
+      assert.deepEqual(callbacks, []);
+    }),
+  );
+
   it.effect("reports state-directory ownership once without scheduling another backend", () =>
     Effect.gen(function* () {
       let startCount = 0;

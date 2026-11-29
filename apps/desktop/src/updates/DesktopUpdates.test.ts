@@ -909,6 +909,7 @@ describe("DesktopUpdates", () => {
     Effect.gen(function* () {
       const stopping = yield* Deferred.make<void>();
       const releaseStop = yield* Deferred.make<void>();
+
       const harness = makeHarness({
         stopBackend: Deferred.succeed(stopping, undefined).pipe(
           Effect.andThen(Deferred.await(releaseStop)),

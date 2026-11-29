@@ -11518,6 +11518,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const retrying = yield* Deferred.make<void>();
       let starts = 0;
+
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario: "capacity-start-interrupted-steer",
@@ -11546,6 +11547,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : Effect.void,
         (method) => (method === "turn/start" && ++starts === 2 ? Effect.interrupt : Effect.void),
       );
+
       const turnInput = makeCodexTestTurnInput({
         threadId: harness.threadId,
         providerThread: harness.providerThread,
@@ -11553,11 +11555,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         attemptId: RunAttemptId.make("capacity-start-interrupted-steer"),
         text: RESUME_PROMPT,
       });
+
       yield* harness.runtime.startTurn(turnInput);
       yield* Deferred.await(retrying);
       const root = harness.events.find((event) => event.type === "provider_turn.updated");
       assert.equal(root?.type, "provider_turn.updated");
+
       if (root?.type !== "provider_turn.updated") return;
+
       const steering = yield* harness.runtime
         .steerTurn({
           ...turnInput,
@@ -11565,6 +11570,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           message: { ...turnInput.message, text: "Keep going." },
         })
         .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+
       yield* TestClock.adjust("2 seconds");
       assert.isTrue(Exit.isFailure(yield* Fiber.join(steering)));
       assert.equal(starts, 2);

@@ -56,6 +56,14 @@ const LIVE_SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   snapshotSequence: 1,
 };
 
+type ShellSubscribe = WsRpcProtocolClient[typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell];
+
+const shellOnlyClient = (subscribe: () => Stream.Stream<OrchestrationV2ShellStreamItem>) =>
+  // SAFETY: the shell state calls only subscribeShell on a session client, and only as a stream.
+  ({
+    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: subscribe as ShellSubscribe,
+  }) as WsRpcProtocolClient;
+
 function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
   return {
     client,
@@ -317,36 +325,39 @@ describe("environment shell synchronization", () => {
   it.effect("does not publish a dropped session's buffered rows as live", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
-      const dropped = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-          Stream.fromArray<OrchestrationV2ShellStreamItem>([
-            { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT },
-            ...Array.from({ length: 40 }, (_, index) => ({
-              kind: "thread.updated" as const,
-              sequence: 2 + index,
-              location: "active" as const,
-              thread: { ...v2ThreadShell, title: `Stale ${index}` },
-            })),
-          ]).pipe(
-            Stream.rechunk(1),
-            Stream.concat(Stream.fromEffect(Deferred.succeed(sent, undefined)).pipe(Stream.drain)),
-            Stream.concat(Stream.never),
+
+      const dropped = shellOnlyClient(() =>
+        Stream.fromArray<OrchestrationV2ShellStreamItem>([
+          { kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT },
+          ...Array.from({ length: 40 }, (_, index) => ({
+            kind: "thread.updated" as const,
+            sequence: 2 + index,
+            location: "active" as const,
+            thread: { ...v2ThreadShell, title: `Stale ${index}` },
+          })),
+        ]).pipe(
+          Stream.rechunk(1),
+          Stream.concat(Stream.fromEffect(Deferred.succeed(sent, undefined)).pipe(Stream.drain)),
+          Stream.concat(Stream.never),
+        ),
+      );
+
+      const replacement = shellOnlyClient(() =>
+        Stream.concat(
+          Stream.make<ReadonlyArray<OrchestrationV2ShellStreamItem>>(
+            { kind: "snapshot", snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 100 } },
+            { kind: "synchronized" },
           ),
-      } as unknown as WsRpcProtocolClient;
-      const replacement = {
-        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-          Stream.concat(
-            Stream.make<ReadonlyArray<OrchestrationV2ShellStreamItem>>(
-              { kind: "snapshot", snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 100 } },
-              { kind: "synchronized" },
-            ),
-            Stream.never,
-          ),
-      } as unknown as WsRpcProtocolClient;
+          Stream.never,
+        ),
+      );
+
       const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
+
       const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
         Option.some(session(dropped)),
       );
+
       const shellState = yield* makeEnvironmentShellState().pipe(
         Effect.provideService(
           EnvironmentSupervisor.EnvironmentSupervisor,
@@ -378,6 +389,7 @@ describe("environment shell synchronization", () => {
           load: () => Effect.succeedNone,
         }),
       );
+
       const observed = yield* SubscriptionRef.changes(shellState).pipe(
         Stream.takeUntil(
           (state) => Option.isSome(state.snapshot) && state.snapshot.value.snapshotSequence === 100,
@@ -385,6 +397,7 @@ describe("environment shell synchronization", () => {
         Stream.runCollect,
         Effect.forkScoped({ startImmediately: true }),
       );
+
       yield* Deferred.await(sent);
       // The session drops before its marker while its rows still drain.
       yield* SubscriptionRef.set(activeSession, Option.none());

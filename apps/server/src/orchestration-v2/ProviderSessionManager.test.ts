@@ -3019,14 +3019,17 @@ it.effect(
         const now = yield* DateTime.now;
         const owner = ThreadId.make("thread-provider-session-manager-rolled-back-owner");
         const threadId = ThreadId.make("thread-provider-session-manager-rolled-back");
+
         const holderSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId,
         });
+
         const otherSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId: owner,
         });
+
         yield* eventSink.write({
           events: [
             yield* makeThreadCreatedEvent({ idAllocator, threadId: owner, now }),
@@ -3042,6 +3045,7 @@ it.effect(
         const config = yield* mcpSessions.read(threadId);
         assert.isDefined(config);
         const token = config!.authorizationHeader.replace(/^Bearer\s+/, "");
+
         const other = yield* manager.open({
           threadId: owner,
           providerSessionId: otherSessionId,
@@ -3050,6 +3054,7 @@ it.effect(
         });
 
         yield* Ref.set(armed, true);
+
         const attach = yield* other
           .resumeThread({
             threadId,
@@ -3062,6 +3067,7 @@ it.effect(
             }),
           })
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         yield* Deferred.await(paused);
         yield* Fiber.interrupt(attach);
 
@@ -4228,6 +4234,7 @@ it.effect(
                   yield* Deferred.succeed(checkEntered, undefined);
                   yield* Deferred.await(checkGate);
                 }
+
                 return false;
               }),
             ),
@@ -4245,6 +4252,7 @@ it.effect(
       const firstCheck = yield* Ref.make(true);
       const checkEntered = yield* Deferred.make<void>();
       const checkGate = yield* Deferred.make<void>();
+
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4252,39 +4260,48 @@ it.effect(
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread-provider-session-manager-idle-generation-race");
+
         const providerSessionId = idAllocator.derive.providerSession({
           providerInstanceId: modelSelection.instanceId,
         });
+
         const providerThread = makeProviderThread({
           idAllocator,
           threadId,
           providerSessionId,
           now,
         });
+
         const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+
         const providerTurnId = idAllocator.derive.providerTurn({
           driver: CODEX_DRIVER,
           nativeTurnId: "native-turn-idle-generation-race",
         });
+
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
         });
+
         const runtime = yield* manager.open({
           threadId,
           providerSessionId,
           modelSelection,
           runtimePolicy,
         });
+
         yield* runtime.events.pipe(Stream.runDrain, Effect.forkScoped);
         const appThread = (yield* projectionStore.getThreadProjection(threadId)).thread;
 
         // The first idle timer is stuck in its uninterruptible pending-work probe.
         yield* TestClock.adjust("1 second");
         yield* Deferred.await(checkEntered);
+
         // Activity reschedules the timer and waits to cancel the stuck one...
         const activity = yield* runtime
           .interruptTurn({ providerThread, providerTurnId })
           .pipe(Effect.forkChild({ startImmediately: true }));
+
         // ...while a turn starts and marks the session busy.
         const turnFiber = yield* runtime
           .startTurn({
@@ -4307,9 +4324,11 @@ it.effect(
             runtimePolicy,
           })
           .pipe(Effect.forkDetach);
+
         for (let i = 0; i < 10; i += 1) {
           yield* Effect.yieldNow;
         }
+
         yield* Deferred.succeed(checkGate, undefined);
         yield* Fiber.join(turnFiber);
         yield* Fiber.join(activity);

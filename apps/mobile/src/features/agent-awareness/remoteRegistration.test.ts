@@ -526,62 +526,78 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     );
   });
 
-  it.effect("re-registers a Live Activity token for an account that switched in mid-request", () => {
-    const arrivals: Array<string> = [];
-    let openFirstRequest: (() => void) | undefined;
-    const firstRequestGate = new Promise<void>((resolve) => {
-      openFirstRequest = resolve;
-    });
-    let markFirstRequestArrived: (() => void) | undefined;
-    const firstRequestArrived = new Promise<void>((resolve) => {
-      markFirstRequestArrived = resolve;
-    });
-    vi.stubGlobal("fetch", async (request: RequestInfo | URL) => {
-      const url = request instanceof Request ? request.url : String(request);
-      if (url.endsWith("/v1/client/dpop-token")) {
-        return Response.json({
-          access_token: "relay-dpop-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "DPoP",
-          expires_in: 300,
-          scope: "mobile:registration",
-        });
-      }
-      if (url.endsWith("/v1/mobile/live-activities")) {
-        arrivals.push(url);
-        if (arrivals.length === 1) {
-          markFirstRequestArrived?.();
-          await firstRequestGate;
+  it.effect(
+    "re-registers a Live Activity token for an account that switched in mid-request",
+    () => {
+      const arrivals: Array<string> = [];
+      let openFirstRequest: (() => void) | undefined;
+
+      const firstRequestGate = new Promise<void>((resolve) => {
+        openFirstRequest = resolve;
+      });
+
+      let markFirstRequestArrived: (() => void) | undefined;
+
+      const firstRequestArrived = new Promise<void>((resolve) => {
+        markFirstRequestArrived = resolve;
+      });
+
+      vi.stubGlobal("fetch", async (request: RequestInfo | URL) => {
+        const url = request instanceof Request ? request.url : String(request);
+
+        if (url.endsWith("/v1/client/dpop-token")) {
+          return Response.json({
+            access_token: "relay-dpop-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: 300,
+            scope: "mobile:registration",
+          });
         }
-      }
-      return Response.json({ ok: true });
-    });
-    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
-    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
-    const activity = {
-      getId: () => "activity-1",
-      getPushToken: vi.fn(() => Promise.resolve("activity-token")),
-      addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
-    };
 
-    return Effect.gen(function* () {
-      yield* runBackgroundOperations();
-      const userARegistration = yield* Effect.forkChild(
-        registerLiveActivityPushToken({ activity: activity as never }),
+        if (url.endsWith("/v1/mobile/live-activities")) {
+          arrivals.push(url);
+
+          if (arrivals.length === 1) {
+            markFirstRequestArrived?.();
+            await firstRequestGate;
+          }
+        }
+
+        return Response.json({ ok: true });
+      });
+      Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
+
+      const activity = {
+        getId: () => "activity-1",
+        getPushToken: vi.fn(() => Promise.resolve("activity-token")),
+        addPushTokenListener: vi.fn(() => ({ remove: vi.fn() })),
+      };
+
+      return Effect.gen(function* () {
+        yield* runBackgroundOperations();
+
+        // SAFETY: registration uses only the three activity members faked above.
+        const userARegistration = yield* Effect.forkChild(
+          registerLiveActivityPushToken({ activity: activity as never }),
+        );
+
+        yield* Effect.promise(() => firstRequestArrived);
+        setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-b"), "user-b");
+        backgroundRuntime.pending.length = 0;
+        openFirstRequest?.();
+        yield* Fiber.join(userARegistration);
+
+        // SAFETY: registration uses only the three activity members faked above.
+        expect(yield* registerLiveActivityPushToken({ activity: activity as never })).toBe(true);
+        expect(arrivals).toHaveLength(2);
+      }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+        Effect.provide(layerRelayTest),
       );
-      yield* Effect.promise(() => firstRequestArrived);
-      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-b"), "user-b");
-      backgroundRuntime.pending.length = 0;
-      openFirstRequest?.();
-      yield* Fiber.join(userARegistration);
-
-      expect(yield* registerLiveActivityPushToken({ activity: activity as never })).toBe(true);
-      expect(arrivals).toHaveLength(2);
-    }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
-      Effect.provide(layerRelayTest),
-    );
-  });
+    },
+  );
 
   it.effect("still registers the active card when ended-card cleanup throws", () => {
     const registrations: unknown[] = [];
@@ -1072,8 +1088,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     const registrations: Array<{
       readonly preferences: { readonly liveActivitiesEnabled: boolean };
     }> = [];
+
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
+
       if (request.url.endsWith("/v1/client/dpop-token")) {
         return Response.json({
           access_token: "relay-dpop-token",
@@ -1083,9 +1101,11 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           scope: "mobile:registration",
         });
       }
+
       if (request.url.endsWith("/v1/mobile/devices")) {
         registrations.push(await request.json());
       }
+
       return Response.json({ ok: true });
     });
     Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };

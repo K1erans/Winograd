@@ -1796,14 +1796,19 @@ export class GhosttyTerminalSurface {
       }
       return;
     }
+
     // Only a primary press captures the pointer here; a cancel reports no button.
     const selecting = this.canvas.hasPointerCapture(event.pointerId);
+
     if (selecting) this.canvas.releasePointerCapture(event.pointerId);
+
     if (event.button === 1 && isMiddleClickPastePlatform()) {
       event.preventDefault();
       return;
     }
+
     if (event.type === "pointercancel" ? !selecting : !isTerminalPrimaryPress(event)) return;
+
     if (!this.selectionMoved && this.selectionMode === "cell") {
       this.clearSelection();
     }

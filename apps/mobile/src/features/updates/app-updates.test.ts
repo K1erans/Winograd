@@ -47,15 +47,18 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
 } {
   const backgroundCallbacks: Array<() => void> = [];
   const foregroundStayCallbacks: Array<() => void> = [];
+
   const register = (callbacks: Array<() => void>, apply: () => void) => {
     let cancelled = false;
     callbacks.push(() => {
       if (!cancelled) apply();
     });
+
     return () => {
       cancelled = true;
     };
   };
+
   return {
     backgroundCallbacks,
     foregroundStayCallbacks,
@@ -164,11 +167,13 @@ describe("runAppUpdateCheck", () => {
 
   it("drops the old install triggers when a deferred restart fails", async () => {
     const reportError = vi.spyOn(console, "error").mockImplementation(() => {});
+
     const client = makeAvailableUpdateClient({
       reloadAsync: vi.fn(async () => {
         throw new Error("reload failed");
       }),
     });
+
     const { backgroundCallbacks, environment, foregroundStayCallbacks } = makeUpdateEnvironment();
     const deferral = createAppUpdateDeferral();
 
@@ -176,6 +181,7 @@ describe("runAppUpdateCheck", () => {
     backgroundCallbacks[0]!();
     await vi.waitFor(() => expect(deferral.pendingInstall).toBe(false));
     await runAppUpdateCheck({ client, deferral, environment });
+
     for (const callback of foregroundStayCallbacks) callback();
 
     await vi.waitFor(() => expect(environment.confirmInstallNow).toHaveBeenCalledOnce());

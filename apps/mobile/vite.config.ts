@@ -73,6 +73,10 @@ const reactTests = [
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/voice-input/useVoiceInputController.test.tsx",
   "src/features/threads/use-thread-settings-sheet-presentation.test.tsx",
+  "src/features/threads/McpAppWebView.test.tsx",
+  "src/features/threads/ThreadInlineFilePreview.test.tsx",
+  "src/features/threads/useKeyboardSendLift.test.tsx",
+  "src/features/threads/useThreadFeedLanding.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

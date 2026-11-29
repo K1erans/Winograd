@@ -282,6 +282,7 @@ describe("ServerBrowserSurface frames", () => {
   it("waits for a first frame again after the stream switches tabs", async () => {
     setup();
     const onNoFrames = vi.fn();
+
     const surface = (tabId: string) => (
       <ServerBrowserSurface
         environmentId={EnvironmentId.make("environment-frames")}
@@ -293,6 +294,7 @@ describe("ServerBrowserSurface frames", () => {
         className="flex-1"
       />
     );
+
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
     await using screen = await render(surface("tab-first"), { container });

@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -12,6 +13,8 @@ export type PrimaryBackendStartup =
   | { readonly _tag: "Starting" }
   | { readonly _tag: "Ready" }
   | ({ readonly _tag: "Failing" } & BackendStartupFailure);
+
+export const PrimaryBackendStartup = Data.taggedEnum<PrimaryBackendStartup>();
 
 // Only a failed update install hands the app back; a real quit always takes over from it.
 type QuitOwner = "none" | "update-install" | "quit";
@@ -34,6 +37,7 @@ export class DesktopState extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const quitOwner = yield* Ref.make<QuitOwner>("none");
+
   return DesktopState.of({
     isQuitting: Ref.get(quitOwner).pipe(Effect.map((owner) => owner !== "none")),
     beginQuit: Ref.getAndSet(quitOwner, "quit").pipe(Effect.map((owner) => owner === "quit")),
@@ -44,9 +48,9 @@ export const make = Effect.gen(function* () {
       owner === "update-install" ? [true, "none" as const] : [false, owner],
     ),
     canInstallUpdates: yield* Ref.make(false),
-    primaryBackendStartup: yield* SubscriptionRef.make<PrimaryBackendStartup>({
-      _tag: "Starting",
-    }),
+    primaryBackendStartup: yield* SubscriptionRef.make<PrimaryBackendStartup>(
+      PrimaryBackendStartup.Starting(),
+    ),
     databaseMigrationProgress: yield* Ref.make<DatabaseMigrationProgress | null>(null),
   });
 });

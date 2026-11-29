@@ -1620,6 +1620,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
 const withoutPromptInactivityTimeout = (flavor: AcpAdapterV2Flavor, drop: boolean) => {
   if (!drop) return flavor;
   const { promptInactivityTimeout: _dropped, ...rest } = flavor;
+
   return rest;
 };
 
@@ -2653,12 +2654,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         { agentVersion: "1.5.11", holdsFirstPrompt: false },
         { withoutPromptInactivityTimeout: true },
       );
+
       const { session, providerThread, command, usage, send, startTurn, until } = opened;
       yield* startTurn(1, false);
       const prompt = yield* opened.throughPromptSettled;
+
       const providerTurnId = prompt.flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
       )[0]!;
+
       yield* session.steerTurn({
         threadId: ThreadId.make("thread-antigravity-wake"),
         runId: RunId.make("run-antigravity-wake-1"),

@@ -2157,6 +2157,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const url = yield* attempt({ operation: "navigate.normalizeUrl", tabId }, () =>
       normalizePreviewUrl(rawUrl),
     );
+
     // A close owns the tab until it finishes; navigating now would recreate the tab it removed.
     if ((yield* Ref.get(closingTabIdsRef)).has(tabId)) return;
     const updatedAt = yield* currentIso;

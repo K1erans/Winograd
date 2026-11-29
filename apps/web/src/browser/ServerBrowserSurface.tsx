@@ -392,10 +392,12 @@ export function ServerBrowserSurface(props: {
     if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
+
     const clearPageOverlays = () => {
       setFileChooser(null);
       setSelectMenu(null);
     };
+
     const clearNoFrameTimer = () => {
       if (noFrameTimer !== null) clearTimeout(noFrameTimer);
       noFrameTimer = null;
@@ -471,6 +473,7 @@ export function ServerBrowserSurface(props: {
               }, NO_FRAME_TIMEOUT_MS);
             return;
           }
+
           clearPageOverlays();
           setAgentCursor(null);
           controlRef.current = null;
@@ -486,6 +489,7 @@ export function ServerBrowserSurface(props: {
             setAccessDenied(true);
             return;
           }
+
           if (refreshTimer !== null) clearTimeout(refreshTimer);
           refreshTimer = setTimeout(
             () => refreshPreviewStreamAccess(environmentId),

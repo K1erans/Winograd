@@ -93,6 +93,7 @@ describe("updateMachine", () => {
       { ...downloaded, status: "error", downloadPercent: null, errorContext: null },
       "backend shutdown timed out",
     );
+
     expect(failedFromError.status).toBe("downloaded");
     expect(failedFromError.downloadPercent).toBe(100);
   });

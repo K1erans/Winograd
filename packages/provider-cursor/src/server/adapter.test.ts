@@ -3746,20 +3746,24 @@ describe("CursorAdapterV2", () => {
   it.effect("keeps a delta that lands after startup and the status of a Stop that failed", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+
       const workspace = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "cursor-v2-late-delta-",
       });
+
       const finished = yield* Deferred.make<void>();
       // The worker runner builds onDelta before its async protocol log, then runs it.
       let lateDelta: Effect.Effect<void> | undefined;
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-late-delta-thread");
       const modelSelection = { instanceId, model: "composer-2.5" };
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
       });
+
       const adapter = yield* makeCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
@@ -3776,6 +3780,7 @@ describe("CursorAdapterV2", () => {
                   lateDelta = input.onDelta!({ type: "text-delta", text: "Late text." }).pipe(
                     Effect.orDie,
                   );
+
                   return {
                     agentId: "native-cursor-late-delta",
                     runId: "native-cursor-late-delta-run",
@@ -3800,17 +3805,20 @@ describe("CursorAdapterV2", () => {
         }),
         Effect.provide(TestProviderHost.layer({ cwd: workspace })),
       );
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("cursor-late-delta-session"),
         modelSelection,
         runtimePolicy,
       });
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const now = yield* DateTime.now;
       yield* runtime.startTurn({
         threadId,
@@ -3854,19 +3862,24 @@ describe("CursorAdapterV2", () => {
         },
       });
       yield* lateDelta!;
+
       const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
         driver: CursorAgentSdk.CURSOR_PROVIDER,
         nativeTurnId: "native-cursor-late-delta-run",
       });
+
       const stop = yield* runtime
         .interruptTurn({ providerThread, providerTurnId })
         .pipe(Effect.flip);
+
       assert.instanceOf(stop, ProviderAdapter.ProviderAdapterInterruptError);
       yield* Deferred.succeed(finished, undefined);
+
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
       );
+
       assert.isTrue(
         events.some(
           (event) =>

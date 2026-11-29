@@ -1,12 +1,18 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type DesktopBridge, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+
+import { render } from "../../../test/render";
 
 import {
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import * as handleNewThread from "../../hooks/useHandleNewThread";
+import * as settings from "../../hooks/useSettings";
 import * as imageCompression from "../../lib/imageCompression";
 import {
   questionAttachmentDraftId,
@@ -19,6 +25,7 @@ import {
   resolveExistingSnapShotTarget,
   resolveSnapShotAttachmentTarget,
   resolveSnapShotDeliveryTarget,
+  SnapShotCoordinator,
 } from "./SnapShotCoordinator";
 import {
   beginSnapShotAnimation,
@@ -91,6 +98,32 @@ describe("window capture failures", () => {
     expect(getPendingSnapShotAnimations().map(({ id }) => id)).toEqual(["newer"]);
     expect(soundedIds).toEqual(new Set(["newer"]));
     expect(pendingStarts.size).toBe(0);
+  });
+});
+
+describe("turning SnapShot off", () => {
+  it("dismisses animation overlays of abandoned captures", async () => {
+    using _env = setup();
+    let snapShotEnabled = true;
+    vi.mocked(settings.useClientSettings).mockImplementation((selector) =>
+      selector!({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled }),
+    );
+    vi.mocked(handleNewThread.useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: false,
+      handleNewThread: async () => null,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    await using screen = await render(createElement(SnapShotCoordinator));
+    beginSnapShotAnimation("capture", scopeThreadRef(environmentId, ThreadId.make("thread")));
+
+    snapShotEnabled = false;
+    await screen.rerender(createElement(SnapShotCoordinator));
+
+    expect(getPendingSnapShotAnimations()).toHaveLength(0);
   });
 });
 

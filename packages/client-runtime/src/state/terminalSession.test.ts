@@ -174,6 +174,7 @@ describe("terminal session reducers", () => {
       type: "snapshot",
       snapshot: BASE_SNAPSHOT,
     });
+
     const after = applyTerminalAttachStreamEvent(running, {
       ...ended,
       threadId: TARGET.threadId,

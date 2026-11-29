@@ -12555,7 +12555,9 @@ describe("AcpAdapterV2", () => {
       const selfInvocation = yield* resolveSelfInvocation();
       const mockAgentPath = yield* bundledMockAgentPath;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
+
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
       let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
       const firstPromptStarted = yield* Deferred.make<void>();
       const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
@@ -12569,6 +12571,7 @@ describe("AcpAdapterV2", () => {
       let prompts = 0;
       let pendingReplyChecks = 0;
       const instanceId = ProviderInstanceId.make("acp-test");
+
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation,
@@ -12612,40 +12615,51 @@ describe("AcpAdapterV2", () => {
                   if (promptOptions?.dispatched) {
                     yield* Deferred.succeed(promptOptions.dispatched, undefined);
                   }
+
                   if (++prompts === 1) {
                     yield* Deferred.succeed(firstPromptStarted, undefined);
+
                     return yield* Deferred.await(firstPromptGate);
                   }
+
                   yield* Deferred.succeed(steerPromptStarted, undefined);
+
                   return yield* Deferred.await(steerPromptGate);
                 }),
             }),
           }),
         },
       });
+
       const threadId = ThreadId.make("thread-acp-steer-deferred-finalize");
+
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: process.cwd(),
       });
+
       const modelSelection = { instanceId, model: "default" } as const;
+
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-acp-steer-deferred-finalize"),
         modelSelection,
         runtimePolicy,
       });
+
       const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
       yield* runtime.events.pipe(
         Stream.runForEach((event) => Queue.offer(events, event)),
         Effect.forkScoped,
       );
+
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection,
         runtimePolicy,
       });
+
       const turnInput = makeTurnInput({
         threadId,
         providerThread,
@@ -12653,10 +12667,13 @@ describe("AcpAdapterV2", () => {
         runtimePolicy,
         now: yield* DateTime.now,
       });
+
       yield* runtime.startTurn(turnInput);
       yield* Deferred.await(firstPromptStarted);
+
       const update = (update: EffectAcpSchema.SessionUpdate) =>
         sessionUpdateHandler!({ sessionId: "mock-session-1", update });
+
       yield* update({
         sessionUpdate: "tool_call",
         toolCallId: "call-background",
@@ -12697,11 +12714,14 @@ describe("AcpAdapterV2", () => {
       });
       yield* Deferred.succeed(steerPromptGate, { stopReason: "end_turn" });
       const run: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+
       while (true) {
         const event = yield* Queue.take(events);
         run.push(event);
+
         if (event.type === "turn.terminal") break;
       }
+
       assert.include(
         JSON.stringify(run),
         "STEERED_REPLY",

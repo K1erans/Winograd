@@ -3569,6 +3569,7 @@ const make = Effect.gen(function* () {
       capacity: VIEWER_OUTPUT_LIMIT,
       strategy: "dropping",
     });
+
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     // Registered before the session so it runs after detach; a frame arriving mid-teardown re-arms it.
     yield* Effect.addFinalizer(() =>
@@ -3576,6 +3577,7 @@ const make = Effect.gen(function* () {
         if (settleTimer !== null) clearTimeout(settleTimer);
       }),
     );
+
     const session = yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: () => tab.page.context().newCDPSession(tab.page),

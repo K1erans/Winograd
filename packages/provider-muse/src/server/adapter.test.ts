@@ -1567,6 +1567,7 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse("first");
       const recovery = yield* makeFakeMuse("second");
+
       const failing: MuseSdkHost = {
         ...recovery.host,
         connection: {
@@ -1574,10 +1575,12 @@ describe("MuseAdapterV2", () => {
           onProtocolError: (handler) => handler(new ProtocolError("relaunched host died")),
         },
       };
+
       const harness = yield* makeHarness(fake, INSTANCE_ID, "saved-session", {
         ...recovery,
         host: failing,
       });
+
       yield* fake.disconnect();
       yield* harness.takeEvent(
         "provider_session.updated",
@@ -1598,9 +1601,11 @@ describe("MuseAdapterV2", () => {
         "provider_session.updated",
         (event) => event.providerSession.lastError === "relaunched host died",
       );
+
       const latest = harness.allEvents.findLast(
         (event) => event.type === "provider_session.updated",
       );
+
       assert.strictEqual(
         latest?.type === "provider_session.updated" ? latest.providerSession.status : undefined,
         "error",

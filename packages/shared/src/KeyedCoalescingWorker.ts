@@ -28,6 +28,7 @@ export const makeKeyedCoalescingWorker = Effect.fn(
     activeKeys: new Set(),
     closed: false,
   });
+
   // Queued work is dropped on close, so drainers must not wait for it.
   yield* Effect.addFinalizer(() => TxRef.update(stateRef, (state) => ({ ...state, closed: true })));
 

@@ -3016,23 +3016,29 @@ describe("PiAdapterV2", () => {
       Effect.gen(function* () {
         const fake = yield* makeFakePi;
         const { runtime, takeEvent } = yield* openRuntime(fake);
+
         const providerThread = yield* runtime.ensureThread({
           threadId: THREAD_ID,
           modelSelection: modelSelection("default"),
           runtimePolicy,
         });
+
         yield* startTurn(runtime, providerThread);
         yield* fake.takeRequest("prompt");
         const running = yield* takeEvent((event) => event.type === "provider_turn.updated");
+
         if (running.type !== "provider_turn.updated") return yield* Effect.die("Missing turn");
         fake.setStreaming(true);
         yield* fake.emit({ type: "response", command: "prompt", success: true });
         yield* fake.emit({ type: "agent_start" });
         fake.deferNextLifecycle("abort");
+
         const interrupt = yield* runtime
           .interruptTurn({ providerThread, providerTurnId: running.providerTurn.id })
           .pipe(Effect.result, Effect.forkScoped);
+
         const abort = yield* fake.takeRequest("abort");
+
         if (failure === "exits") yield* fake.closeStdout;
         else {
           yield* fake.emit({
@@ -3043,11 +3049,14 @@ describe("PiAdapterV2", () => {
             error: "busy",
           });
         }
+
         assert.equal((yield* Fiber.join(interrupt))._tag, "Failure");
+
         if (failure === "refuses") {
           fake.setStreaming(false);
           yield* fake.emit({ type: "agent_settled" });
         }
+
         const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
         assert.equal(
           terminal.type === "turn.terminal" ? terminal.status : undefined,

@@ -1,4 +1,5 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
+import * as Predicate from "effect/Predicate";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
@@ -100,14 +101,17 @@ it("switches tools from the keyboard after a toolbar button is clicked", () => {
 
 it("keeps a stroke when a tool key is pressed mid-drag", () => {
   const shadowRoot = startAnnotation();
+
   const key = (value: string) =>
     document.body.dispatchEvent(
       new KeyboardEvent("keydown", { key: value, bubbles: true, composed: true }),
     );
+
   const pointer = (type: string, at: number) =>
     document.body.dispatchEvent(
       new PointerEvent(type, { button: 0, clientX: at, clientY: at, bubbles: true }),
     );
+
   key("d");
   pointer("pointerdown", 10);
   pointer("pointermove", 40);
@@ -117,6 +121,7 @@ it("keeps a stroke when a tool key is pressed mid-drag", () => {
   const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
     (button) => button.textContent === "Attach",
   );
+
   expect(attach?.disabled).toBe(false);
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
 });
@@ -136,9 +141,13 @@ it("asks once to stop a recording that a submission is waiting on", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
   const voice = { sessionId: "voice-1", shortcuts: [] };
+
   for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
     listener({}, undefined, false, voice);
+  // SAFETY: the spy wraps Element.prototype.attachShadow, and starting a pick attaches the
+  // overlay's shadow root first, so the first result is that ShadowRoot.
   const shadowRoot = attachShadow.mock.results[0]?.value as ShadowRoot;
+
   const recording = (level: number) => {
     for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
       listener(
@@ -160,26 +169,35 @@ it("asks once to stop a recording that a submission is waiting on", () => {
       );
     }
   };
+
   card.dispatchEvent(
     new PointerEvent("pointerdown", { button: 0, clientX: 100, clientY: 100, bubbles: true }),
   );
   recording(0.1);
+
   const attach = Array.from(shadowRoot.querySelectorAll("button")).find(
     (button) => button.textContent === "Attach",
   );
+
   const listenerIndex = listeners.mock.contexts.findIndex(
     (target, index) => target === attach && listeners.mock.calls[index]?.[0] === "click",
   );
+
   const listener = listeners.mock.calls[listenerIndex]?.[1];
-  if (!attach || typeof listener !== "function") throw new Error("Attach listener not found");
+
+  if (!attach || !Predicate.isFunction(listener)) throw new Error("Attach listener not found");
+  // SAFETY: the Attach click handler reads only the event's isTrusted flag.
   listener.call(attach, { isTrusted: true } as MouseEvent);
   recording(0.2);
   recording(0.3);
 
   const stops = ipcSend.calls.filter(
     ([channel, event]) =>
-      channel === ANNOTATION_VOICE_EVENT_CHANNEL && (event as { action: string }).action === "stop",
+      channel === ANNOTATION_VOICE_EVENT_CHANNEL &&
+      Predicate.hasProperty(event, "action") &&
+      event.action === "stop",
   );
+
   expect(stops).toHaveLength(1);
 });
 

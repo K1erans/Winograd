@@ -727,6 +727,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       catchUp = [];
     }),
   );
+
   // A dropped session's buffered items would otherwise land as "live" once the flag clears.
   // The phase can arrive after the next session's attempt started, which must keep it.
   const setDisconnected = applyLock.withPermits(1)(
@@ -737,6 +738,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         attempt = undefined;
         catchUp = [];
       }
+
       yield* Ref.set(awaitingCompletion, false);
       yield* SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -744,6 +746,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }));
     }),
   );
+
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
     received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
@@ -1208,6 +1211,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         };
         attempt = input;
         attemptSession = session;
+
         return input;
       }),
       {

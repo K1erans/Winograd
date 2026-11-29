@@ -147,6 +147,7 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
     ...(detail.length > 0 ? { detail } : {}),
   });
   const wasQuitting = yield* state.beginQuit;
+
   if (!wasQuitting) {
     yield* electronDialog.showErrorBox(
       m(msg("Winograd failed to start")),
@@ -188,6 +189,7 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
     Stream.runForEach(
       Effect.fnUntraced(function* (snapshot) {
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
+
         if (flags === startedWith || (yield* state.isQuitting)) return;
         startedWith = flags;
         yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
@@ -316,6 +318,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
   );
+
   if (settings.localEnvironmentEnabled && (!backendStarted || (yield* state.isQuitting))) {
     return;
   }
@@ -337,6 +340,7 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   if (!settings.localEnvironmentEnabled) {
     // The backend config refreshes the launcher when the local environment runs; an update may move the app.
     yield* DesktopCliShim.install;
+
     if (!(yield* state.isQuitting)) {
       yield* desktopWindow.createMainIfBackendReady;
     }

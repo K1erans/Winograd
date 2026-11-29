@@ -1789,35 +1789,49 @@ export const layerWithOptions = (
         options?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
+
         // Claim the generation before yielding so concurrent callers never share one.
         const claimed = yield* Ref.modify(sessions, (current) => {
           const entry = current.get(key);
+
           if (entry === undefined || entry.busyTurns.size > 0) {
             return [undefined, current] as const;
           }
-          const updated = new Map(current);
-          updated.set(key, {
+
+          const claimedEntry = {
             ...entry,
             idleGeneration: entry.idleGeneration + 1,
             idleFiber: null,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
-          });
+          };
+
+          const updated = new Map(current);
+          updated.set(
+            key,
+            options?.providerActivity === true
+              ? { ...claimedEntry, pinnedSinceMs: null }
+              : claimedEntry,
+          );
+
           return [entry, updated] as const;
         });
+
         if (claimed === undefined) {
           return;
         }
 
         yield* cancelIdleFiber(claimed.idleFiber);
         const generation = claimed.idleGeneration + 1;
+
         const idleFiber = yield* Effect.sleep(
           Duration.millis(idleTimeoutFor(claimed.runtime)),
         ).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
+
         const stored = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
+
           if (
             latestEntry?.runtime !== claimed.runtime ||
             latestEntry.busyTurns.size > 0 ||
@@ -1827,8 +1841,10 @@ export const layerWithOptions = (
           }
           const updated = new Map(latest);
           updated.set(key, { ...latestEntry, idleFiber });
+
           return [true, updated] as const;
         });
+
         if (!stored) yield* Fiber.interrupt(idleFiber);
       });
 
@@ -1890,10 +1906,12 @@ export const layerWithOptions = (
           // when its real holder releases, so the record it replaced comes back.
           const mcpCredentialIdByThread = new Map(entry.mcpCredentialIdByThread);
           const replaced = input.replacedMcpCredential;
+
           if (replaced !== undefined) {
             if (replaced.previous === undefined) mcpCredentialIdByThread.delete(input.threadId);
             else mcpCredentialIdByThread.set(input.threadId, replaced.previous);
           }
+
           const updated = new Map(current);
           updated.set(key, {
             ...entry,

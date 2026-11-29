@@ -333,15 +333,19 @@ function armDeferredAppUpdateInstall(
   if (deferral.pendingInstall) return;
   deferral.pendingInstall = true;
   let cancelBackground: () => void;
+
   const waitForBackground = (includeCurrent: boolean) => {
     cancelBackground = environment.onNextBackground(() => {
       void applyDeferredAppUpdateInstall(client, environment, deferral, waitForBackground);
     }, includeCurrent);
   };
+
   waitForBackground(true);
+
   const cancelForegroundStay = environment.onForegroundStay(() => {
     void promptDeferredAppUpdateInstall(client, environment, deferral);
   });
+
   deferral.cancelTriggers = () => {
     cancelBackground();
     cancelForegroundStay();
@@ -378,6 +382,7 @@ async function applyDeferredAppUpdateInstall(
     deferral.installInProgress = false;
     // Wait for a fresh background transition after failure to avoid same-session retry loops.
     waitForBackground(false);
+
     return;
   }
   const reloaded = await settlePromise(() => client.reloadAsync());
@@ -434,6 +439,7 @@ function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): ()
     subscription.remove();
     apply();
   }
+
   return () => subscription.remove();
 }
 
@@ -458,6 +464,7 @@ function defaultOnForegroundStay(apply: () => void): () => void {
     else if (state === "background") disarm();
   });
   if (AppState.currentState === "active") arm();
+
   return () => {
     disarm();
     subscription.remove();

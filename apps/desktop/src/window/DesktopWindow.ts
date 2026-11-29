@@ -488,7 +488,9 @@ export const make = Effect.gen(function* () {
     if (persistedBounds !== null && initialBounds === DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE) {
       yield* logWindowWarning("saved main window bounds could not be restored; using defaults");
     }
+
     if (yield* desktopState.isQuitting) return Option.none();
+
     const window = yield* electronWindow.create({
       ...initialBounds,
       minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
@@ -513,6 +515,7 @@ export const make = Effect.gen(function* () {
         disableHtmlFullscreenWindowResize: true,
       },
     });
+
     if (yield* desktopState.isQuitting) {
       yield* electronWindow.destroyAll;
       return Option.none();
@@ -629,6 +632,7 @@ export const make = Effect.gen(function* () {
     flushMainWindowBounds = flushBoundsPersist;
 
     yield* previewManager.setMainWindow(window);
+
     if (yield* desktopState.isQuitting) {
       yield* electronWindow.destroyAll;
       return Option.none();
@@ -1128,6 +1132,7 @@ export const make = Effect.gen(function* () {
 
   const createMainIfBackendReady = Effect.gen(function* () {
     if (yield* desktopState.isQuitting) return;
+
     if (yield* waitingForBackend) return;
     yield* ensureMain;
   }).pipe(Effect.withSpan("desktop.window.createMainIfBackendReady"));
@@ -1140,7 +1145,9 @@ export const make = Effect.gen(function* () {
     if (Option.isSome(existingWindow)) return;
 
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+
     if (yield* desktopState.isQuitting) return;
+
     const splash = yield* electronWindow.create({
       width: 360,
       height: 220,
@@ -1160,6 +1167,7 @@ export const make = Effect.gen(function* () {
         sandbox: true,
       },
     });
+
     if (yield* desktopState.isQuitting) {
       yield* electronWindow.destroyAll;
       return;

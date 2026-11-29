@@ -2769,6 +2769,7 @@ describe("EnvironmentThreads", () => {
   it.effect("does not publish a dropped session's buffered catch-up as live", () =>
     Effect.gen(function* () {
       const sent = yield* Deferred.make<void>();
+
       const harness = yield* makeHarness({
         cached: BASE_PROJECTION,
         completionMarker: true,
@@ -2787,6 +2788,7 @@ describe("EnvironmentThreads", () => {
               )
             : Stream.concat(Stream.make(synchronized()), Stream.never),
       });
+
       yield* Deferred.await(sent);
       // The session drops before its marker while its items still drain.
       yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
@@ -2800,6 +2802,7 @@ describe("EnvironmentThreads", () => {
       const titles: Array<string | undefined> = [];
       yield* awaitThreadState(harness.observed, (value) => {
         titles.push(Option.getOrNull(value.data)?.thread.title);
+
         return value.status === "live";
       });
       expect(new Set(titles)).toEqual(new Set([BASE_PROJECTION.thread.title]));

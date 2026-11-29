@@ -1840,6 +1840,7 @@ it.effect("signals that race for the waits on one channel each wake one of them"
 it.effect("a cancelled run's cleanup that broke before it began is tried again", () =>
   Effect.gen(function* () {
     const broken = yield* Ref.make(false);
+
     const store = Layer.effect(
       WorkflowStore.WorkflowStore,
       Effect.map(WorkflowStore.make, (made) => ({
@@ -1850,6 +1851,7 @@ it.effect("a cancelled run's cleanup that broke before it began is tried again",
           ),
       })),
     );
+
     const { boot, counts, clock } = yield* harness(store);
     yield* boot(
       Effect.gen(function* () {

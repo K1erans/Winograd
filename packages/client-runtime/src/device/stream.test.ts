@@ -652,7 +652,7 @@ describe("WebRTC device streams", () => {
       readyState = 1;
       binaryType = "";
       onopen: (() => void) | null = null;
-      onmessage: ((event: { data: string }) => void) | null = null;
+      onmessage: ((event: { data: string | ArrayBuffer }) => void) | null = null;
       onclose: ((event: { code: number; reason: string }) => void) | null = null;
       send = vi.fn();
       close = vi.fn();
@@ -929,6 +929,7 @@ describe("WebRTC device streams", () => {
     peers[0]!.onconnectionstatechange?.();
     await vi.advanceTimersByTimeAsync(15_000);
     expect(image.src).toBe(mjpegUrl);
+
     const config = new TextEncoder().encode(
       JSON.stringify({
         width: 400,
@@ -937,16 +938,15 @@ describe("WebRTC device streams", () => {
         supportsHingeAngle: true,
       }),
     );
+
     const message = new Uint8Array(1 + config.length);
     message[0] = 0x82;
     message.set(config, 1);
-    sockets[0]!.onmessage?.({ data: message.buffer } as unknown as { data: string });
+    sockets[0]!.onmessage?.({ data: message.buffer });
     events.onCanvasVideo.mockClear();
 
     const panel = { present: vi.fn(() => true) };
-    client.setDuoPanels({ cover: panel, inner: panel } as unknown as Parameters<
-      typeof client.setDuoPanels
-    >[0]);
+    client.setDuoPanels({ cover: panel, inner: panel });
 
     expect(image.src).toBe("");
     expect(events.onCanvasVideo).toHaveBeenCalledOnce();

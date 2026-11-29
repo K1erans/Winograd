@@ -27,6 +27,7 @@ import {
   type ProviderReplayEntry,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -6326,6 +6327,190 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         assert.lengthOf(prompts, 2);
         assert.deepEqual(terminals, [cancel ? "completed" : "interrupted", "completed"]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("does not unsettle the thread when a queued steer ends the held turn before Stop", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+
+      const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-oc2-stop-recheck-",
+      });
+
+      const image = ChatImageAttachment.make({
+        type: "image",
+        id: ChatAttachmentId.make("thread-opencode2-adapter-12345678-1234-1234-1234-123456789abc"),
+        name: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      });
+
+      yield* fileSystem.writeFileString(
+        resolveAttachmentPath({ attachmentsDir, attachment: image })!,
+        "data",
+      );
+      const shellID = "sh_holding_lock";
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-shell" };
+
+      const shellOutput = reply("shell.output", {
+        location: { directory: WORK },
+        data: { output: "", cursor: 0, size: 0, truncated: false },
+      });
+
+      const resolving = yield* Deferred.make<void>();
+      const releaseSteer = yield* Deferred.make<void>();
+      const lockHeld = yield* Deferred.make<void>();
+      const releaseLock = yield* Deferred.make<void>();
+      const interruptReplied = yield* Deferred.make<void>();
+      const releaseInterrupt = yield* Deferred.make<void>();
+      const interruptSettled = yield* Deferred.make<void>();
+      const executionEnded = yield* Deferred.make<void>();
+      const gate = makeProviderReplayGate(["execution-end"]);
+      let shellReads = 0;
+
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.tool.input.started", { ...tool, name: "shell" }),
+          event("session.tool.called", {
+            ...tool,
+            name: "shell",
+            input: { command: "sleep 60", background: true },
+            executed: false,
+          }),
+          event(
+            "session.tool.success",
+            {
+              ...tool,
+              content: [{ type: "text", text: "Launched" }],
+              metadata: { shellID },
+              executed: false,
+            },
+            undefined,
+            2,
+          ),
+          out("shell.output", "<any>"),
+          shellOutput,
+          // The steer is still pending, so this end is held.
+          event("session.execution.succeeded", { sessionID: SESSION }, "execution-end"),
+          event("session.text.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_finished_before_stop",
+            ordinal: 0,
+            text: "Finished before Stop.",
+          }),
+          out("session.interrupt", { sessionID: SESSION }),
+          // Handling the exit reads the shell's output under the adapter lock.
+          event("shell.exited", { id: shellID, exit: 0, status: "exited" }),
+          out("shell.output", "<any>"),
+          shellOutput,
+          reply("session.interrupt", { interrupted: false }),
+          // A settled thread starts its next turn without asking OpenCode whether it still runs.
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        {
+          attachmentsDir,
+          replayGate: gate,
+          resolveExtractedTextPath: () =>
+            Deferred.succeed(resolving, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSteer)),
+              Effect.as(undefined),
+            ),
+          beforeResponse: (path) => {
+            if (path.endsWith("/interrupt"))
+              return Deferred.succeed(interruptReplied, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseInterrupt)),
+              );
+
+            if (path.endsWith("/output") && ++shellReads === 2)
+              return Deferred.succeed(lockHeld, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseLock)),
+              );
+
+            return Effect.void;
+          },
+        },
+      );
+
+      const stopped = yield* Deferred.make<void>();
+      const completed = yield* Deferred.make<void>();
+      const terminals: Array<string> = [];
+      yield* runtime.events.pipe(
+        Stream.tap((event) => {
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Finished before Stop."
+          ) {
+            return Deferred.succeed(executionEnded, undefined);
+          }
+
+          if (event.type !== "turn.terminal") return Effect.void;
+          terminals.push(event.status);
+
+          return Deferred.succeed(terminals.length === 1 ? stopped : completed, undefined);
+        }),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+
+      const steer = yield* runtime
+        .steerTurn({
+          threadId,
+          runId: RunId.make("run:opencode2-adapter"),
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          message: {
+            ...turnInput(thread).message,
+            messageId: MessageId.make("message:opencode2-adapter:steer"),
+            text: "Steer that Stop retracts.",
+            attachments: [image],
+          },
+        })
+        .pipe(Effect.exit, Effect.forkScoped);
+
+      yield* Deferred.await(resolving);
+      gate.release("execution-end");
+      yield* Deferred.await(executionEnded);
+
+      const clock = yield* Clock.Clock;
+
+      const interrupt = yield* runtime
+        .interruptTurn({ providerThread: thread, providerTurnId: yield* providerTurnId })
+        .pipe(
+          // The reply has been handled once the interrupt's timeout loses its race.
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: (duration) =>
+              clock
+                .sleep(duration)
+                .pipe(Effect.onInterrupt(() => Deferred.succeed(interruptSettled, undefined))),
+          }),
+          Effect.forkScoped,
+        );
+
+      yield* Deferred.await(lockHeld);
+      yield* Deferred.await(interruptReplied);
+      // The steer queues on the lock first, then Stop checks its still-held turn and queues behind.
+      yield* Deferred.succeed(releaseSteer, undefined);
+      yield* Deferred.succeed(releaseInterrupt, undefined);
+      yield* Deferred.await(interruptSettled);
+      yield* Deferred.succeed(releaseLock, undefined);
+
+      const result = yield* Fiber.join(steer);
+      assert.isTrue(Exit.isFailure(result));
+      yield* Fiber.join(interrupt);
+      yield* Deferred.await(stopped);
+      yield* runtime.startTurn(secondTurn(thread));
+      yield* Deferred.await(completed);
+      assert.deepEqual(terminals, ["interrupted", "completed"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("reads user and assistant text from the session's message list", () =>

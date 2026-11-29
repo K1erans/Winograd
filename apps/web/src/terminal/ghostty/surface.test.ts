@@ -765,10 +765,12 @@ describe("GhosttyTerminalSurface visibility", () => {
     const harness = createHarness();
     const surface = await harness.create();
     surface.write("\x1b[?1000h");
+
     const tap = (pointerId: number) => {
       harness.onData.mockClear();
       harness.touch("pointerdown", 5, pointerId);
       harness.touch("pointerup", 5, pointerId);
+
       return harness.onData.mock.calls.length;
     };
 

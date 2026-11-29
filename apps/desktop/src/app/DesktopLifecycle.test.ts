@@ -334,6 +334,7 @@ describe("DesktopLifecycle", () => {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       const shutdownRequested = yield* Deferred.make<void>();
       let requests = 0;
+
       const layerDesktopShutdown = Layer.succeed(DesktopShutdown.DesktopShutdown, {
         request: Effect.sync(() => {
           requests += 1;
@@ -343,11 +344,15 @@ describe("DesktopLifecycle", () => {
         awaitComplete: Effect.never,
         isComplete: Effect.succeed(false),
       });
+
+      // SAFETY: DesktopLifecycle reads only platform, isDevelopment and appImagePath from the
+      // environment.
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "linux",
         isDevelopment: false,
         appImagePath: Option.none(),
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
@@ -373,10 +378,12 @@ describe("DesktopLifecycle", () => {
           } else {
             assert.isTrue(yield* state.beginUpdateInstall);
           }
+
           sigterm?.("SIGTERM");
 
           if (updaterQuit) {
             let prevented = false;
+            // SAFETY: the before-quit handler touches only the event's preventDefault.
             appListeners.get("before-quit")?.({
               preventDefault: () => {
                 prevented = true;
