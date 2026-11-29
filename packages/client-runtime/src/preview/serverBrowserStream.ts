@@ -47,7 +47,9 @@ export const previewStreamControlLabel = (
                 msg("Watching", { $context: "preview stream status, viewing without control" }),
               );
 
-const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
+const isPreviewStreamDialog = <Value>(
+  value: Value,
+): value is Value & PreviewStreamControl["dialog"] =>
   value === null ||
   (typeof value === "object" &&
     "type" in value &&
@@ -179,7 +181,9 @@ export interface PreviewStreamSelectMenu {
   readonly height: number;
 }
 
-const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["options"] =>
+const isSelectMenuOptions = <Value>(
+  value: Value,
+): value is Value & PreviewStreamSelectMenu["options"] =>
   Array.isArray(value) &&
   value.every(
     (option) =>

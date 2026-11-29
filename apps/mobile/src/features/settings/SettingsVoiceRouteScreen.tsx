@@ -12,7 +12,7 @@ import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { m } from "../../i18n/messages";
-import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
+import { createPermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   isMicrophoneDevice,
   type MicrophoneEntry,
@@ -58,7 +58,7 @@ function toMicrophonePermission(response: {
 const readMicrophonePermission = () =>
   getRecordingPermissionsAsync().then(toMicrophonePermission, (): MicrophonePermission => "ask");
 
-const microphonePermissionAtom = makePermissionStatusAtom<MicrophonePermission>({
+const microphonePermissionAtom = createPermissionStatusAtom<MicrophonePermission>({
   label: "mobile:microphone-permission",
   initial: "checking",
   read: readMicrophonePermission,

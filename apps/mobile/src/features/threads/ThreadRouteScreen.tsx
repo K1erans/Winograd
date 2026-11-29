@@ -3,7 +3,7 @@ import { AsyncResult } from "effect/reactivity";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
+import { createTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
@@ -1042,7 +1042,7 @@ function ThreadRouteContent(
     }
 
     // V2 accepts launch before setup; cancellation cannot reject that delivery, so reuse server-owned prompt and uploads.
-    const metadata = makeTurnCommandMetadata();
+    const metadata = createTurnCommandMetadata();
 
     const launched = await startLocalThread({
       environmentId: selectedThread.environmentId,

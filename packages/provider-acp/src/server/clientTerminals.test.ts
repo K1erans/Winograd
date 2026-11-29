@@ -11,14 +11,14 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
-  makeAcpClientTerminals,
+  createAcpClientTerminals,
   resolveEmbeddedTerminalContent,
   type AcpClientTerminals,
 } from "./clientTerminals.ts";
 
 const withTerminals = <A, E>(use: (terminals: AcpClientTerminals) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
-    const terminals = yield* makeAcpClientTerminals({
+    const terminals = yield* createAcpClientTerminals({
       defaultCwd: process.cwd(),
     });
 
@@ -80,7 +80,7 @@ describe("AcpClientTerminals", () => {
         unref: Effect.succeed(Effect.void),
       });
 
-      const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
+      const terminals = yield* createAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.succeed(child)),
@@ -107,7 +107,7 @@ describe("AcpClientTerminals", () => {
     Effect.gen(function* () {
       const inheritedEnvironment = yield* HostProcess.Environment;
 
-      const terminals = yield* makeAcpClientTerminals({
+      const terminals = yield* createAcpClientTerminals({
         defaultCwd: process.cwd(),
         environmentForSession: (sessionId) =>
           sessionId === "unknown"
@@ -169,7 +169,7 @@ describe("AcpClientTerminals", () => {
 
   it.live("runs Devin shell source with arguments, pipes, and session fallback variables", () =>
     Effect.gen(function* () {
-      const terminals = yield* makeAcpClientTerminals({
+      const terminals = yield* createAcpClientTerminals({
         defaultCwd: process.cwd(),
         shellCommands: true,
         environmentForSession: () => ({ T3_ACP_MCP_NODE: "mailbox-probe" }),
@@ -275,7 +275,7 @@ describe("AcpClientTerminals", () => {
         unref: Effect.succeed(Effect.void),
       });
 
-      const terminals = yield* makeAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
+      const terminals = yield* createAcpClientTerminals({ defaultCwd: process.cwd() }).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make(() => Effect.succeed(child)),
@@ -328,7 +328,7 @@ describe("AcpClientTerminals", () => {
           unref: Effect.succeed(Effect.void),
         });
 
-        const terminals = yield* makeAcpClientTerminals({
+        const terminals = yield* createAcpClientTerminals({
           defaultCwd: process.cwd(),
           forceKillAfter,
         }).pipe(
@@ -371,7 +371,7 @@ describe("AcpClientTerminals", () => {
       const spawned = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
       let stdout = "";
 
-      const terminals = yield* makeAcpClientTerminals({
+      const terminals = yield* createAcpClientTerminals({
         defaultCwd: process.cwd(),
         forceKillAfter: "50 millis",
       }).pipe(

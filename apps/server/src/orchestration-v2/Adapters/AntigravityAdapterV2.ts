@@ -51,9 +51,9 @@ import {
   classifyAntigravitySubagentToolCall,
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
-  makeAntigravityReadRepair,
-  makeAntigravityUpdateStepsPlans,
-  makeAntigravityUserInputResponse,
+  createAntigravityReadRepair,
+  createAntigravityUpdateStepsPlans,
+  buildAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
@@ -85,7 +85,7 @@ const AntigravityProviderCapabilitiesV2 = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-/** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
+/** Thread variables reach the driver here; `createAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
@@ -183,8 +183,8 @@ export function makeAntigravityAcpAdapterFlavor(
         .pipe(Effect.provideService(Scope.Scope, scope));
 
       // Repair keeps state across updates, so each runtime must have one session-update handler.
-      const reads = makeAntigravityReadRepair();
-      const plans = makeAntigravityUpdateStepsPlans();
+      const reads = createAntigravityReadRepair();
+      const plans = createAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
@@ -322,7 +322,7 @@ export function makeAntigravityAcpAdapterFlavor(
 
       return {
         question,
-        respond: (answers) => makeAntigravityUserInputResponse(request, answers),
+        respond: (answers) => buildAntigravityUserInputResponse(request, answers),
       };
     },
     extractElicitationForm: extractAntigravityElicitationForm,
@@ -378,7 +378,7 @@ export function makeAntigravityAcpAdapterFlavor(
   return flavor;
 }
 
-export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
+export const createAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
   options: AntigravityAdapterV2Options,
 ) {
   const services: AntigravityFlavorServices = {

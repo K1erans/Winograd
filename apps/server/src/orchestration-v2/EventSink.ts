@@ -33,7 +33,7 @@ import * as SqlError from "effect/sql/SqlError";
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
-import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
+import { createRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -319,7 +319,7 @@ const layerBase: Layer.Layer<
         }
       });
 
-    const runOutcomes = makeRunOutcomeRecorder((threadId) =>
+    const runOutcomes = createRunOutcomeRecorder((threadId) =>
       // One payload row; unlike the shell, it still resolves a deleted child thread.
       projectionStore
         .getThread(threadId)
@@ -483,7 +483,7 @@ const layerBase: Layer.Layer<
           else yield* recordProjectedSequence(sequence);
         }
 
-        // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
+        // Read lineage here, on the connection this transaction holds; see createRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
 

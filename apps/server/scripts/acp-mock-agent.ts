@@ -69,7 +69,7 @@ const decodeElicitationSchema = Schema.decodeUnknownSync(
 );
 
 const elicitationResponseLogPath = process.env.T3_ACP_ELICITATION_RESPONSE_LOG_PATH;
-const grokKillTaskScenario = process.env.T3_ACP_GROK_KILL_TASK_SHAPE;
+const grokKillTaskScenario = process.env.T3_ACP_GROK_KILL_TASK_SCENARIO;
 const emitGrokBackgroundTaskPoll = process.env.T3_ACP_GROK_BACKGROUND_TASK_COMPLETION === "poll";
 const emitForeignSessionUpdates = process.env.T3_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
 const omitInitializeModelState = process.env.T3_ACP_OMIT_INITIALIZE_MODEL_STATE === "1";
@@ -1227,7 +1227,12 @@ const program = Effect.gen(function* () {
             rawInput: { command: ["child-tool"] },
           },
         });
-        const idleUpdate: IdleErrorStateUpdate = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
+
+        const idleUpdate: IdleErrorStateUpdate = {
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason: "error",
+        };
 
         if (idleError === "details") {
           idleUpdate.error = { code: -32000, message: "Missing Authentication header" };

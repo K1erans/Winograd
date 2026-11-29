@@ -1,4 +1,4 @@
-import { MOBILE_SHAPE } from "../../lib/designTokens";
+import { MOBILE_CORNER_RADIUS } from "../../lib/designTokens";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
@@ -34,7 +34,9 @@ export function ListSection(props: {
         className="overflow-hidden border-continuous bg-grouped-card"
         style={{
           borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+            Platform.OS === "android"
+              ? MOBILE_CORNER_RADIUS.group.android
+              : MOBILE_CORNER_RADIUS.group.ios,
         }}
       >
         {props.children}

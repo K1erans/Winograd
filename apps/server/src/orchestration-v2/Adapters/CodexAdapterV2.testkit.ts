@@ -16,7 +16,7 @@ import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import {
-  makeReplayServerConfig,
+  createReplayServerConfig,
   type OrchestratorV2ProviderReplayHarness,
 } from "../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
@@ -135,7 +135,7 @@ export function layer(input: {
 
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
-    makeReplayServerConfig(input.transcript.scenario).pipe(Effect.orDie),
+    createReplayServerConfig(input.transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
   const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(

@@ -418,7 +418,10 @@ describe("DesktopUpdates", () => {
     });
 
     const harness = makeHarness({ checkForUpdates: Effect.fail(updaterError) });
-    const loggedAnnotations: Array<Record<string, unknown>> = [];
+
+    const loggedAnnotations: Array<
+      ReturnType<typeof References.CurrentLogAnnotations.defaultValue>
+    > = [];
 
     const logger = Logger.make(({ fiber }) => {
       const annotations = fiber.getRef(References.CurrentLogAnnotations);

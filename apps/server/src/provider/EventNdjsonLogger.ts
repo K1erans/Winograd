@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 
 import type { ThreadId } from "@t3tools/contracts";
 import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@t3tools/shared/logging";
+import { createAsyncRotatingFileSink, rotationSidecarBase } from "@t3tools/shared/logging";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -123,7 +123,7 @@ export interface PendingRecord {
   readonly bytes: number;
 }
 
-type AsyncFileSink = Effect.Success<ReturnType<typeof makeAsyncRotatingFileSink>>;
+type AsyncFileSink = Effect.Success<ReturnType<typeof createAsyncRotatingFileSink>>;
 
 interface StoreState {
   readonly pending: Array<PendingRecord>;
@@ -645,7 +645,7 @@ const drainPending = Effect.fnUntraced(function* (input: {
   readonly close: boolean;
   readonly makeSink: (
     filePath: string,
-  ) => Effect.Effect<AsyncFileSink, Effect.Error<ReturnType<typeof makeAsyncRotatingFileSink>>>;
+  ) => Effect.Effect<AsyncFileSink, Effect.Error<ReturnType<typeof createAsyncRotatingFileSink>>>;
 }): Effect.fn.Return<readonly [DrainResult, StoreState]> {
   if (input.state.closed) {
     return [{ attributions: [], failures: [] }, input.state];
@@ -787,7 +787,7 @@ export const makeEventNdjsonLogStore = Effect.fnUntraced(function* (
     .pipe(Effect.mapError((cause) => new EventNdjsonLogDirectoryError({ directory, cause })));
 
   const makeSink = (filePath: string) =>
-    makeAsyncRotatingFileSink({
+    createAsyncRotatingFileSink({
       filePath,
       maxBytes: resolved.maxBytes,
       maxFiles: resolved.maxFiles,

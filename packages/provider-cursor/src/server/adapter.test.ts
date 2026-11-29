@@ -44,7 +44,7 @@ import {
   cursorMcpServers,
   cursorRuntimeAgentPolicy,
   makeCursorAgentOptions,
-  makeCursorAdapterV2,
+  createCursorAdapterV2,
   nestedToolCallFromEnvelope,
 } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
@@ -110,7 +110,7 @@ describe("CursorAdapterV2", () => {
           cwd: workspace,
         });
 
-        const adapter = yield* makeCursorAdapterV2({
+        const adapter = yield* createCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
         }).pipe(
@@ -585,7 +585,7 @@ describe("CursorAdapterV2", () => {
         cwd: workspace,
       });
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -726,7 +726,7 @@ describe("CursorAdapterV2", () => {
         cwd: workspace,
       });
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -892,7 +892,7 @@ describe("CursorAdapterV2", () => {
         cwd: workspace,
       });
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -1070,7 +1070,7 @@ describe("CursorAdapterV2", () => {
         cwd: workspace,
       });
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -1406,7 +1406,7 @@ describe("CursorAdapterV2", () => {
         cwd: workspace,
       });
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -1949,7 +1949,7 @@ describe("CursorAdapterV2", () => {
         },
       ];
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -2251,7 +2251,7 @@ describe("CursorAdapterV2", () => {
         },
       ];
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -2620,7 +2620,7 @@ describe("CursorAdapterV2", () => {
         args: { command: "yes", workingDirectory: workspace },
       };
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -2792,7 +2792,7 @@ describe("CursorAdapterV2", () => {
 
         const shell = (id: string) => ({ id, pid: Number(id) * 10, command: `sleep ${id}` });
 
-        const adapter = yield* makeCursorAdapterV2({
+        const adapter = yield* createCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
         }).pipe(
@@ -3079,7 +3079,7 @@ describe("CursorAdapterV2", () => {
               }),
             );
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -3629,7 +3629,7 @@ describe("CursorAdapterV2", () => {
           NonNullable<CursorAgentSdk.CursorAgentSdkOpenInput["options"]["mcpServers"]> | undefined
         > = [];
 
-        const adapter = yield* makeCursorAdapterV2({
+        const adapter = yield* createCursorAdapterV2({
           instanceId,
           environment: {
             HOME: path.join(scratch, "override"),
@@ -3847,7 +3847,7 @@ describe("CursorAdapterV2", () => {
           cwd: workspace,
         });
 
-        const adapter = yield* makeCursorAdapterV2({
+        const adapter = yield* createCursorAdapterV2({
           instanceId,
           environment: { HOME: workspace },
         }).pipe(
@@ -4044,7 +4044,7 @@ describe("CursorAdapterV2", () => {
         cwd: workspace,
       });
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -4203,7 +4203,7 @@ describe("CursorAdapterV2", () => {
       const opens: Array<{ readonly operation: string; readonly agentId?: string }> = [];
       const sends: Array<number> = [];
 
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId,
         environment: { HOME: workspace },
       }).pipe(
@@ -4382,7 +4382,7 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
     mode: "unspecified" as const,
   };
 
-  const adapter = yield* makeCursorAdapterV2({
+  const adapter = yield* createCursorAdapterV2({
     instanceId,
     environment: { HOME: workspace },
   }).pipe(

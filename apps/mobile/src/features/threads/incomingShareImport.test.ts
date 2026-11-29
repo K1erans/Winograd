@@ -5,7 +5,7 @@ import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { IncomingShareDraft } from "../sharing/incoming-share-model";
 import { undoComposerDraftMergeState, type ComposerDraft } from "../../state/use-composer-drafts";
 import {
-  makeIncomingShareImports,
+  createIncomingShareImports,
   type ShareImportDeps,
   type ShareImportPhase,
   type ShareImportTarget,
@@ -118,7 +118,7 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
     ...overrides,
   };
 
-  const imports = makeIncomingShareImports(deps);
+  const imports = createIncomingShareImports(deps);
 
   const watch = (target: ShareImportTarget) => {
     const atom = imports.phaseAtom(target);

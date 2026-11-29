@@ -1,6 +1,7 @@
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -12,6 +13,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -54,7 +56,7 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { gitConfigEnv, serverGitConfigEnv, unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
-import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
+import { createWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -62,7 +64,7 @@ import {
   parseRemoteNamesInGitOrder,
   parseRemoteRefWithRemoteNames,
 } from "../git/remoteRefs.ts";
-import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
@@ -1233,7 +1235,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { stateDir, worktreesDir, worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
-  const isServerInternalPath = yield* makeIsServerInternalPath;
+  const { isServerInternalPath } = yield* ServerInternalPaths.ServerInternalPaths;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
@@ -1808,7 +1810,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         input.writesSharedConfig ? withSharedConfigLock(input.cwd, execution) : execution,
     );
 
-  const checkoutCache = yield* makeWorktreeCheckoutCache({
+  const checkoutCache = yield* createWorktreeCheckoutCache({
     cacheDir: worktreeCheckoutCacheDir,
     execute,
   });
@@ -8962,3 +8964,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     listWorktreePaths,
   });
 });
+
+/**
+ * GitVcsDriver's implementation. Its own tag keeps this module from reading GitVcsDriver.ts,
+ * which imports it, at load time.
+ */
+export class GitVcsDriverCore extends Context.Service<
+  GitVcsDriverCore,
+  GitVcsDriver.GitVcsDriver["Service"]
+>()("wino/vcs/GitVcsDriverCore") {}
+
+export const layer = Layer.effect(GitVcsDriverCore, makeGitVcsDriverCore()).pipe(
+  // serverInternalPaths imports this module through KnownWorkspaces, so read its layer lazily.
+  Layer.provide(Layer.suspend(() => ServerInternalPaths.layer)),
+);

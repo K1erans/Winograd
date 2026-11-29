@@ -31,7 +31,7 @@ import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
-import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
+import { createCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -229,7 +229,7 @@ function withFakeCodexEnv<A, E, R>(
       customModels: input.customModels,
     });
 
-    const textGeneration = yield* makeCodexTextGeneration(
+    const textGeneration = yield* createCodexTextGeneration(
       config,
       input.environment === undefined ? undefined : { ...process.env, ...input.environment },
       Effect.succeed(

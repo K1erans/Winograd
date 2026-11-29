@@ -37,7 +37,7 @@ function providerTextBufferKey(turnId: string, itemId: string): string {
   return `${turnId}\u0000${itemId}`;
 }
 
-export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCoalescer")(
+export const createProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCoalescer")(
   function* (input: {
     readonly flushIntervalMs: number;
     readonly emit: (update: ProviderTextDeltaUpdate) => Effect.Effect<void>;

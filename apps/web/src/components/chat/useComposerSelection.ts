@@ -33,7 +33,7 @@ import { cancelHeldComposerSend } from "./preparingComposerImages";
 import {
   getStartedThreadModelChangeBlockReason,
   deriveLockedProvider,
-  makeModelDisabledReason,
+  createModelDisabledReason,
 } from "../ChatView.logic";
 
 interface ComposerSelectionInput {
@@ -128,7 +128,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const runtimeProviderInstanceId = activeRuntime?.providerInstanceId ?? null;
   const currentModelSelection = activeThread?.modelSelection ?? null;
 
-  const getModelDisabledReason = makeModelDisabledReason(
+  const getModelDisabledReason = createModelDisabledReason(
     currentModelSelection
       ? {
           hasStartedSession,

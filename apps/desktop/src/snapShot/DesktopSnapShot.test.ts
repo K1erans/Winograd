@@ -185,7 +185,7 @@ const {
 }));
 
 vi.mock("./SnapShotAccessibilityProcess.ts", () => ({
-  makeSnapShotAccessibilityProcessPool: () => ({
+  createSnapShotAccessibilityProcessPool: () => ({
     warm: accessibilityProcessWarmMock,
     cool: accessibilityProcessCoolMock,
     read: accessibilityProcessReadMock,
@@ -197,7 +197,7 @@ vi.mock("./ActiveWindow.ts", () => ({ activeWindow: activeWindowMock }));
 
 vi.mock("./RegionSnapShot.ts", async (original) => ({
   ...(await original<typeof import("./RegionSnapShot.ts")>()),
-  makeRegionSnapShotPool: () => ({
+  createRegionSnapShotPool: () => ({
     warm: vi.fn(),
     cool: vi.fn(),
     close: vi.fn(),

@@ -1,6 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -24,7 +26,12 @@ const splitNul = (stdout: string) => stdout.split("\0").filter((entry) => entry 
  * has commits but no index. A checkout whose tracked files are all deleted keeps its index, and a
  * fresh one has no commit. Anything this cannot establish answers false.
  */
-export const makeIsWorktreeContainer = Effect.gen(function* () {
+export class WorktreeContainer extends Context.Service<
+  WorktreeContainer,
+  { readonly isWorktreeContainer: (workspaceRoot: string) => Effect.Effect<boolean> }
+>()("wino/project/worktreeContainer") {}
+
+export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const processRunner = yield* ProcessRunner.ProcessRunner;
@@ -48,7 +55,9 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
     );
   };
 
-  return Effect.fn("ProjectService.isWorktreeContainer")(function* (workspaceRoot: string) {
+  const isWorktreeContainer = Effect.fn("ProjectService.isWorktreeContainer")(function* (
+    workspaceRoot: string,
+  ) {
     // A `.git` directory is an ordinary checkout, so only a gitfile costs any Git process.
     const gitfileTarget = yield* fileSystem.readFileString(path.join(workspaceRoot, ".git")).pipe(
       Effect.map(parseGitfileTarget),
@@ -115,4 +124,8 @@ export const makeIsWorktreeContainer = Effect.gen(function* () {
 
     return false;
   });
+
+  return WorktreeContainer.of({ isWorktreeContainer });
 });
+
+export const layer = Layer.effect(WorktreeContainer, make);

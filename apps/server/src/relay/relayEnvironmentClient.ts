@@ -5,7 +5,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-export const makeRelayEnvironmentClient = (connection: {
+export const createRelayEnvironmentClient = (connection: {
   readonly url: string;
   readonly environmentCredential: string;
 }) =>

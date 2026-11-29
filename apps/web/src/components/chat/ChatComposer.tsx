@@ -99,7 +99,7 @@ import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatV
 import { threadHasStarted } from "../../lib/chatThreadActions";
 import {
   dataTransferHasComposerMention,
-  makeComposerMentionDragHandlers,
+  createComposerMentionDragHandlers,
 } from "./composerMentionDrag";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
@@ -3551,7 +3551,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, [composerDraftTarget, insertContextReferencesAtCaretStable, setContextInsertionHandler]);
 
   // Capture drops before the editor; mention handlers own native propagation and moves.
-  const composerMentionDragHandlers = makeComposerMentionDragHandlers({
+  const composerMentionDragHandlers = createComposerMentionDragHandlers({
     insertMentionAtEnd: (text) =>
       insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true }),
     insertPullRequestAtEnd: (pullRequest) => {

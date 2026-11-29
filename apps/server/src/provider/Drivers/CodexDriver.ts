@@ -14,7 +14,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+import { createCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -28,9 +28,9 @@ import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkCodexProviderStatus,
-  makeCodexAppServerHelper,
+  createCodexAppServerHelper,
   buildPendingCodexProvider,
-  makeCodexSkillsProbe,
+  createCodexSkillsProbe,
   probeCodexUsageLimits,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
@@ -59,7 +59,7 @@ import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
-import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
+import { createManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
@@ -176,7 +176,7 @@ export const CodexDriver: ProviderDriver<
     config,
   }) {
     if (config.setupMode === "managed")
-      return yield* makeManagedCodexProvider({
+      return yield* createManagedCodexProvider({
         instanceId,
         displayName,
         accentColor,
@@ -302,7 +302,7 @@ export const CodexDriver: ProviderDriver<
       Effect.provideService(Path.Path, pathService),
     );
 
-    const codexHelper = yield* makeCodexAppServerHelper().pipe(
+    const codexHelper = yield* createCodexAppServerHelper().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -350,13 +350,13 @@ export const CodexDriver: ProviderDriver<
       ),
     );
 
-    const textGeneration = yield* makeCodexTextGeneration(
+    const textGeneration = yield* createCodexTextGeneration(
       effectiveConfig,
       processEnv,
       snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
     );
 
-    const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
+    const probeSkills = yield* createCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 

@@ -4491,8 +4491,6 @@ export const createCursorAdapterV2 = Effect.fn("createCursorAdapterV2")(function
   });
 });
 
-export const makeCursorAdapterV2 = createCursorAdapterV2;
-
 export type CursorAdapterV2DriverEnv =
   | CursorAgentSdk.CursorAgentSdkRunner
   | ChildProcessSpawner.ChildProcessSpawner

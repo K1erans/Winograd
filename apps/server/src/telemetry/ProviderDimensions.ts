@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
+import type { AnalyticsProperties } from "./AnalyticsService.ts";
 import { Predicate } from "effect";
 
 export interface ProviderDimensions {
@@ -138,7 +139,7 @@ const oneOf = (value: string | undefined, allowed: ReadonlyArray<string>) =>
 export const crossProvider = (caller: string, target: string) =>
   caller === "unknown" || target === "unknown" ? undefined : caller !== target;
 
-const defined = (entries: Readonly<Record<string, unknown>>) =>
+const defined = <Value>(entries: Readonly<Record<string, Value>>) =>
   Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined));
 
 /**
@@ -266,10 +267,10 @@ export function agentToolProperties(input: {
   readonly callerDepth?: number;
   readonly callerScheduledRun?: boolean;
   readonly targets: ReadonlyArray<AgentThread>;
-  readonly outcome: Fields;
-  readonly settings?: Fields;
+  readonly outcome: AnalyticsProperties;
+  readonly settings?: AnalyticsProperties;
   readonly durationMs?: number;
-}): ReadonlyArray<Readonly<Record<string, unknown>>> {
+}): ReadonlyArray<AnalyticsProperties> {
   const caller =
     input.caller !== undefined
       ? providerDimensions(input.providers, input.caller.modelSelection)

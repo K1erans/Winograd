@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import {
   resolveClaudeCapabilitiesCacheKey,
   resolveClaudeContinuationGroupKey,
-  makeClaudeEnvironment,
+  buildClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
@@ -23,7 +23,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         const resolved = path.resolve(NodeOS.homedir(), ".claude-work");
 
         expect(yield* resolveClaudeHomePath({ homePath })).toBe(resolved);
-        expect((yield* makeClaudeEnvironment({ homePath })).CLAUDE_CONFIG_DIR).toBe(resolved);
+        expect((yield* buildClaudeEnvironment({ homePath })).CLAUDE_CONFIG_DIR).toBe(resolved);
         expect(yield* resolveClaudeContinuationGroupKey({ homePath })).toBe(
           `claude:home:${resolved}`,
         );
@@ -67,7 +67,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           yield* resolveClaudeContinuationGroupKey({ homePath: "" }, { CLAUDE_CONFIG_DIR: link }),
         ).toBe(direct);
         // The spawned process keeps the literal path, because Claude keys its login by that path.
-        expect((yield* makeClaudeEnvironment({ homePath: link })).CLAUDE_CONFIG_DIR).toBe(link);
+        expect((yield* buildClaudeEnvironment({ homePath: link })).CLAUDE_CONFIG_DIR).toBe(link);
       }).pipe(Effect.scoped),
     );
 

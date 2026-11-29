@@ -64,8 +64,6 @@ vi.mock("../../lib/webViewDecelerationRate", () => ({ webViewDecelerationRate: "
 
 vi.mock("../../state/assets", () => ({
   useAssetUrlState: (_environmentId: string, resource: { attachmentId: string }) => ({
-    // AssetUrlState is a plain union with no constructor.
-    // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction
     _tag: "Success",
     url: `https://assets.test/${resource.attachmentId}.html`,
   }),

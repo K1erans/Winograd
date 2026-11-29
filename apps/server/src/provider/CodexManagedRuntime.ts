@@ -10,7 +10,7 @@ import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as CodexInstallation from "./CodexInstallation.ts";
-import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { createCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import { COMMAND_TIMEOUT_MS } from "./CodexManagedTokenProtocol.ts";
 import { materializeCodexShadowHome } from "./Drivers/CodexHomeLayout.ts";
 
@@ -36,7 +36,7 @@ const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>) =>
     .map((value) => `-c ${JSON.stringify(value)}`)
     .join(" ");
 
-export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(function* (options: {
+export const createCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly enabled: boolean;
   readonly environment: NodeJS.ProcessEnv;
@@ -51,7 +51,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const environmentId = yield* environmentIdentity.getEnvironmentId;
   const invocation = yield* resolveSelfInvocation();
 
-  const auth = yield* makeCodexChatGptAuth({
+  const auth = yield* createCodexChatGptAuth({
     instanceId: options.instanceId,
     defaultReturnUrl: new URL(
       "/welcome",

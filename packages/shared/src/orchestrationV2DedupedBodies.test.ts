@@ -11,6 +11,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -25,7 +26,7 @@ import {
 
 const THREAD = ThreadId.make("thread:bodies");
 const PARENT = ThreadId.make("thread:bodies-parent");
-const at = "2026-10-01T00:00:00.000Z";
+const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
 
 function item(id: string, fields: Partial<OrchestrationV2TurnItem>, threadId = THREAD) {
   // SAFETY: wire-form fixture (ISO string timestamps) standing in for a decoded item; dedupe
@@ -46,7 +47,7 @@ function item(id: string, fields: Partial<OrchestrationV2TurnItem>, threadId = T
     completedAt: at,
     updatedAt: at,
     ...fields,
-  } as unknown as OrchestrationV2TurnItem;
+  } as OrchestrationV2TurnItem;
 }
 
 const message = (id: string, role: "user" | "assistant", text: string) => ({

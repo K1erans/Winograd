@@ -10,11 +10,11 @@ import {
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
-  makeAntigravityUserInputResponse,
+  buildAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
-  makeAntigravityReadRepair,
+  createAntigravityReadRepair,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -269,7 +269,7 @@ describe("Antigravity permissions and questions", () => {
   it("returns exact opaque IDs and accepts a unique label from an older client", () => {
     for (const answer of ["1", ["1"], "Verified"]) {
       expect(
-        makeAntigravityUserInputResponse(questionRequest, { interaction_9960062f: answer }),
+        buildAntigravityUserInputResponse(questionRequest, { interaction_9960062f: answer }),
       ).toEqual({ outcome: { outcome: "selected", optionId: "1" } });
     }
 
@@ -279,7 +279,7 @@ describe("Antigravity permissions and questions", () => {
     };
 
     expect(
-      makeAntigravityUserInputResponse(request, { interaction_9960062f: " choice: opaque " }),
+      buildAntigravityUserInputResponse(request, { interaction_9960062f: " choice: opaque " }),
     ).toEqual({ outcome: { outcome: "selected", optionId: " choice: opaque " } });
   });
 
@@ -289,7 +289,7 @@ describe("Antigravity permissions and questions", () => {
       options: [{ optionId: "deny", name: "Do not trust", kind: "reject_once" as const }],
     };
 
-    expect(makeAntigravityUserInputResponse(request, { interaction_9960062f: "deny" })).toEqual({
+    expect(buildAntigravityUserInputResponse(request, { interaction_9960062f: "deny" })).toEqual({
       outcome: { outcome: "selected", optionId: "deny" },
     });
   });
@@ -304,9 +304,9 @@ describe("Antigravity permissions and questions", () => {
       extractAntigravityUserInputQuestion(request)?.options.map((option) => option.value),
     ).toEqual(["1", "2"]);
     expect(
-      makeAntigravityUserInputResponse(request, { interaction_9960062f: "Same label" }),
+      buildAntigravityUserInputResponse(request, { interaction_9960062f: "Same label" }),
     ).toBeUndefined();
-    expect(makeAntigravityUserInputResponse(request, { interaction_9960062f: "2" })).toEqual({
+    expect(buildAntigravityUserInputResponse(request, { interaction_9960062f: "2" })).toEqual({
       outcome: { outcome: "selected", optionId: "2" },
     });
   });
@@ -315,7 +315,7 @@ describe("Antigravity permissions and questions", () => {
     "keeps the question open for an unsupported answer: %j",
     (answer) => {
       expect(
-        makeAntigravityUserInputResponse(questionRequest, { interaction_9960062f: answer }),
+        buildAntigravityUserInputResponse(questionRequest, { interaction_9960062f: answer }),
       ).toBeUndefined();
     },
   );
@@ -329,7 +329,7 @@ describe("Antigravity permissions and questions", () => {
 
       expect(extractAntigravityUserInputQuestion(request)).toBeUndefined();
       expect(
-        makeAntigravityUserInputResponse(request, { interaction_9960062f: "1" }),
+        buildAntigravityUserInputResponse(request, { interaction_9960062f: "1" }),
       ).toBeUndefined();
     }
   });
@@ -352,7 +352,7 @@ describe("Antigravity permissions and questions", () => {
       { value: "stable-choice", label: label + "...", description: label + "..." },
     ]);
     expect(
-      makeAntigravityUserInputResponse(request, { interaction_9960062f: label + "..." }),
+      buildAntigravityUserInputResponse(request, { interaction_9960062f: label + "..." }),
     ).toEqual({ outcome: { outcome: "selected", optionId: "stable-choice" } });
   });
 });
@@ -878,7 +878,7 @@ describe("Antigravity tool results", () => {
 });
 
 describe("Antigravity served reads", () => {
-  const flush = (reads: ReturnType<typeof makeAntigravityReadRepair>, toolCallId: string) =>
+  const flush = (reads: ReturnType<typeof createAntigravityReadRepair>, toolCallId: string) =>
     reads.repair({
       sessionId: "session-1",
       update: {
@@ -890,7 +890,7 @@ describe("Antigravity served reads", () => {
     }).update;
 
   it("credits a read T3 served before the agent announced it", () => {
-    const reads = makeAntigravityReadRepair();
+    const reads = createAntigravityReadRepair();
     reads.attempted("/repo/a.ts", true);
 
     const announced = reads.repair({
@@ -914,7 +914,7 @@ describe("Antigravity served reads", () => {
   });
 
   it("forgets an earlier turn's unannounced served read", () => {
-    const reads = makeAntigravityReadRepair();
+    const reads = createAntigravityReadRepair();
     reads.attempted("/repo/a.ts", true);
     reads.reset();
     reads.repair({
@@ -933,7 +933,7 @@ describe("Antigravity served reads", () => {
   });
 
   it("drops an earlier turn's unanswered read so a new turn's served read gets the credit", () => {
-    const reads = makeAntigravityReadRepair();
+    const reads = createAntigravityReadRepair();
 
     const announce = (toolCallId: string) =>
       reads.repair({

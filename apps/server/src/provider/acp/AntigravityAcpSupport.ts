@@ -116,7 +116,7 @@ export function antigravitySessionMeta(
     : undefined;
 }
 
-export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
+export const createAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(function* (
   input: AntigravityAcpRuntimeInput,
 ): Effect.fn.Return<
   AcpSessionRuntime.AcpSessionRuntime["Service"],

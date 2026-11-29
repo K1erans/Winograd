@@ -56,6 +56,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as TerminalManager from "./Manager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { makePrepareTerminalLaunch } from "../workspace/restoreMissingWorktree.ts";
+import * as WorktreesDirectory from "../worktreesDirectory.ts";
 import { layerNoTaskFolders } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
@@ -682,38 +683,42 @@ it.layer(
           }),
         ).pipe(
           Effect.provide(
-            Layer.mergeAll(
-              // SAFETY: the manager reads only worktreesDir from the server config here.
-              Layer.mock(ServerConfig.ServerConfig)({
-                worktreesDir,
-              } as ServerConfig.ServerConfig["Service"]),
-              ServerSettings.layerTest(),
-              Layer.mock(ProjectService.ProjectService)({
-                // SAFETY: the manager reads only the project's workspace root.
-                getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
-              }),
-              layerNoTaskFolders,
-              Layer.mock(GitWorkflowService.GitWorkflowService)({
-                pruneWorktrees: () => Effect.void,
-                listLocalBranchNames: () => Effect.succeed(["feature"]),
-                createWorktree: () =>
-                  Effect.gen(function* () {
-                    creations++;
-                    yield* fs.makeDirectory(cwd, { recursive: true }).pipe(Effect.orDie);
-
-                    const cleanup = yield* withWorkspaceLease(
-                      worktreePath,
-                      Effect.sync(() => {
-                        assert.equal(ptyAdapter.spawnInputs.length, 1);
-                      }),
-                    ).pipe(Effect.forkChild({ startImmediately: true }));
-
-                    yield* Deferred.succeed(cleanupQueued, cleanup);
-
-                    // SAFETY: the test only awaits this spawn; nothing reads its result.
-                    return {} as never;
+            WorktreesDirectory.layer.pipe(
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  // SAFETY: the manager reads only worktreesDir from the server config here.
+                  Layer.mock(ServerConfig.ServerConfig)({
+                    worktreesDir,
+                  } as ServerConfig.ServerConfig["Service"]),
+                  ServerSettings.layerTest(),
+                  Layer.mock(ProjectService.ProjectService)({
+                    // SAFETY: the manager reads only the project's workspace root.
+                    getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
                   }),
-              }),
+                  layerNoTaskFolders,
+                  Layer.mock(GitWorkflowService.GitWorkflowService)({
+                    pruneWorktrees: () => Effect.void,
+                    listLocalBranchNames: () => Effect.succeed(["feature"]),
+                    createWorktree: () =>
+                      Effect.gen(function* () {
+                        creations++;
+                        yield* fs.makeDirectory(cwd, { recursive: true }).pipe(Effect.orDie);
+
+                        const cleanup = yield* withWorkspaceLease(
+                          worktreePath,
+                          Effect.sync(() => {
+                            assert.equal(ptyAdapter.spawnInputs.length, 1);
+                          }),
+                        ).pipe(Effect.forkChild({ startImmediately: true }));
+
+                        yield* Deferred.succeed(cleanupQueued, cleanup);
+
+                        // SAFETY: the test only awaits this spawn; nothing reads its result.
+                        return {} as never;
+                      }),
+                  }),
+                ),
+              ),
             ),
           ),
         );

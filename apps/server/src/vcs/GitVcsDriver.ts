@@ -45,11 +45,7 @@ import {
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import {
-  makeGitVcsDriverCore,
-  PATCH_RENDER_PREFIX_ARGS,
-  splitNullSeparatedGitStdoutPaths,
-} from "./GitVcsDriverCore.ts";
+import * as GitVcsDriverCore from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -931,7 +927,7 @@ export const makeVcsDriverService = Effect.fn("makeGitVcsDriverShape")(function*
               const freshness = yield* nowFreshness();
 
               return {
-                paths: splitNullSeparatedGitStdoutPaths(result),
+                paths: GitVcsDriverCore.splitNullSeparatedGitStdoutPaths(result),
                 truncated: result.stdoutTruncated,
                 freshness,
               };
@@ -1035,7 +1031,7 @@ export const makeVcsDriverService = Effect.fn("makeGitVcsDriverShape")(function*
         });
       }
 
-      for (const ignoredPath of splitNullSeparatedGitStdoutPaths(result)) {
+      for (const ignoredPath of GitVcsDriverCore.splitNullSeparatedGitStdoutPaths(result)) {
         ignoredPaths.add(ignoredPath.slice(2));
       }
     }
@@ -1899,9 +1895,9 @@ export const makeVcsDriverService = Effect.fn("makeGitVcsDriverShape")(function*
 
                 if (untracked.stdoutTruncated) return yield* error;
 
-                const candidates = splitNullSeparatedGitStdoutPaths(untracked).filter((entry) =>
-                  entry.endsWith("/"),
-                );
+                const candidates = GitVcsDriverCore.splitNullSeparatedGitStdoutPaths(
+                  untracked,
+                ).filter((entry) => entry.endsWith("/"));
 
                 if (candidates.length > CHECKPOINT_RECOVERY_MAX_CANDIDATES) return yield* error;
 
@@ -2786,7 +2782,7 @@ export const makeVcsDriverService = Effect.fn("makeGitVcsDriverShape")(function*
           "--no-ext-diff",
           "--no-textconv",
           "--submodule=short",
-          ...PATCH_RENDER_PREFIX_ARGS,
+          ...GitVcsDriverCore.PATCH_RENDER_PREFIX_ARGS,
           ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
           `${fromRevision}^{commit}`,
           `${input.range?.to ?? input.toCheckpointRef}^{commit}`,
@@ -3160,10 +3156,15 @@ export const makeVcsDriver = Effect.gen(function* () {
 });
 
 export const make = Effect.gen(function* () {
-  const git = yield* makeGitVcsDriverCore();
+  const git = yield* GitVcsDriverCore.GitVcsDriverCore;
 
   return GitVcsDriver.of(git);
 });
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);
-export const layer = Layer.effect(GitVcsDriver, make).pipe(Layer.provide(CheckoutCloner.layer));
+
+export const layer = Layer.effect(GitVcsDriver, make).pipe(
+  // GitVcsDriverCore imports this module, so its layer is read only once both have loaded.
+  Layer.provide(Layer.suspend(() => GitVcsDriverCore.layer)),
+  Layer.provide(CheckoutCloner.layer),
+);

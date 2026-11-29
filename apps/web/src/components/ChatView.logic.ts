@@ -1502,7 +1502,7 @@ export function createThreadErrorSetter(input: {
 }
 
 /** Why the model picker should disable a model, or null when it can be chosen. */
-export function makeModelDisabledReason(
+export function createModelDisabledReason(
   context: Omit<
     Parameters<typeof getStartedThreadModelChangeBlockReason>[0],
     "nextModelSelection"

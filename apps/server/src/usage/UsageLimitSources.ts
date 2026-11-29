@@ -33,7 +33,7 @@ import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import * as CliproxyApi from "./cliproxyApi.ts";
 import { Predicate } from "effect";
 
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
@@ -141,7 +141,7 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 
 /** @public */
 export const make = Effect.gen(function* () {
-  const api = yield* makeCliproxyApi;
+  const api = yield* CliproxyApi.CliproxyApi;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
@@ -354,6 +354,7 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(UsageLimitSources, make).pipe(
   Layer.provide(SecretResolverLayer.layer),
+  Layer.provide(CliproxyApi.layer),
 );
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */

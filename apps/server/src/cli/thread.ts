@@ -172,7 +172,7 @@ export const reportThreadErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 const decodeFailureText = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestratorMcpFailure));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-export const printJson = (value: unknown) => Console.log(encodeJson(value));
+export const printJson = <A>(value: A) => Console.log(encodeJson(value));
 
 /** The arguments of a T3 MCP tool call, as they go over the wire. */
 export type ToolArguments = { readonly [name: string]: Schema.Json };

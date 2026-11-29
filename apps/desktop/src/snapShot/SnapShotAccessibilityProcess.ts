@@ -140,7 +140,9 @@ export function startSnapShotAccessibilityProcess(workerPath: string): Accessibi
   };
 }
 
-export function makeSnapShotAccessibilityProcessPool(workerPath: string): AccessibilityProcessPool {
+export function createSnapShotAccessibilityProcessPool(
+  workerPath: string,
+): AccessibilityProcessPool {
   let standby: AccessibilityProcess | undefined;
   const active = new Set<AccessibilityProcess>();
   let closed = false;

@@ -570,8 +570,6 @@ it.effect("a failed reconnect attempt keeps the connection made while it reporte
 
         if (forwarding && failForwards)
           return yield* PlatformError.systemError({
-            // systemError is Effect's own constructor; its options name the SystemError tag.
-            // oxlint-disable-next-line anti-slop-effect/no-manual-tagged-construction
             _tag: "AlreadyExists",
             module: "ChildProcess",
             method: "spawn",

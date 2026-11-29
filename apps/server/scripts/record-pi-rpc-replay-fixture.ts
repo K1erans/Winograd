@@ -13,7 +13,7 @@ import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
-  makePiRecordingSpawner,
+  createPiRecordingSpawner,
   PI_REPLAY_ANY,
   PI_RPC_REPLAY_PROTOCOL,
   PiOrchestratorReplayHarness,
@@ -259,7 +259,7 @@ const record = Effect.gen(function* () {
   const layerRecordingSpawner = Layer.effect(
     ChildProcessSpawner.ChildProcessSpawner,
     Effect.map(Effect.service(ChildProcessSpawner.ChildProcessSpawner), (live) =>
-      makePiRecordingSpawner(live, entries),
+      createPiRecordingSpawner(live, entries),
     ),
   ).pipe(Layer.provide(NodeServices.layer));
 

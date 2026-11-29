@@ -180,6 +180,8 @@ const encodeServerConfigStreamEvent = Schema.encodeSync(ServerConfigStreamEvent)
 const encodeDefect = Schema.encodeSync(Schema.Defect());
 const ENCODED_SERVER_CONFIG = encodeServerConfig(SERVER_CONFIG);
 
+type EncodedServerConfig = typeof ServerConfig.Encoded;
+
 const THEME_SERVER_CONFIG: ServerConfigType = {
   ...SERVER_CONFIG,
   environment: {
@@ -283,9 +285,12 @@ const awaitRequest = Effect.fn("TestRpcSessionFactory.awaitRequest")(function* (
   }
 });
 
-const completeInitialConfig = Effect.fn("TestRpcSessionFactory.completeInitialConfig")(function* (
+const completeInitialConfig = Effect.fn("TestRpcSessionFactory.completeInitialConfig")(function* <
+  Config,
+>(
   socket: TestWebSocket,
-  config: unknown = ENCODED_SERVER_CONFIG,
+  // A test may hand the client a config the schema rejects.
+  config: Config | EncodedServerConfig = ENCODED_SERVER_CONFIG,
   payload: Schema.Json = {},
 ) {
   const request = yield* awaitRequest(socket);
@@ -1222,7 +1227,7 @@ describe("RpcSessionFactory", () => {
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
 
-      const connectWith = (config: unknown) =>
+      const connectWith = (config: EncodedServerConfig) =>
         Effect.scoped(
           Effect.gen(function* () {
             const socketIndex = sockets.length;

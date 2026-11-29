@@ -31,7 +31,7 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 import type { ServerProvider } from "@t3tools/contracts";
 import {
   buildAntigravityModelsFromSession,
-  makeAntigravityProvider,
+  createAntigravityProvider,
 } from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
@@ -155,7 +155,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
 
   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
 
-  const providerOptions: Mutable<Parameters<typeof makeAntigravityProvider>[1]> = {
+  const providerOptions: Mutable<Parameters<typeof createAntigravityProvider>[1]> = {
     stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
     rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
     probe: Ref.update(probeCalls, (count) => count + 1).pipe(
@@ -174,7 +174,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     providerOptions.rememberedRuntimeModes = options.rememberedRuntimeModes;
   }
 
-  const provider = yield* makeAntigravityProvider(
+  const provider = yield* createAntigravityProvider(
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     providerOptions,
   );

@@ -1,6 +1,6 @@
 import type { DevicePlatform } from "@t3tools/contracts";
 
-export interface DeviceShapeProfile {
+export interface DeviceBodyProfile {
   readonly id: "ios-phone" | "ios-tablet" | "android-phone" | "android-tablet";
   readonly bezel: number;
   readonly bodyRadius: number;
@@ -23,7 +23,7 @@ export interface DeviceShapeProfile {
   };
 }
 
-export const IOS_PHONE_PROFILE: DeviceShapeProfile = {
+export const IOS_PHONE_PROFILE: DeviceBodyProfile = {
   id: "ios-phone",
   bezel: 0.055,
   bodyRadius: 0.15,
@@ -49,7 +49,7 @@ export const IOS_PHONE_PROFILE: DeviceShapeProfile = {
   },
 };
 
-export const IOS_TABLET_PROFILE: DeviceShapeProfile = {
+export const IOS_TABLET_PROFILE: DeviceBodyProfile = {
   id: "ios-tablet",
   bezel: 0.065,
   bodyRadius: 0.105,
@@ -72,7 +72,7 @@ export const IOS_TABLET_PROFILE: DeviceShapeProfile = {
   },
 };
 
-export const ANDROID_PHONE_PROFILE: DeviceShapeProfile = {
+export const ANDROID_PHONE_PROFILE: DeviceBodyProfile = {
   id: "android-phone",
   bezel: 0.035,
   bodyRadius: 0.115,
@@ -97,17 +97,17 @@ export const ANDROID_PHONE_PROFILE: DeviceShapeProfile = {
   },
 };
 
-const ANDROID_TABLET_PROFILE: DeviceShapeProfile = {
+const ANDROID_TABLET_PROFILE: DeviceBodyProfile = {
   ...IOS_TABLET_PROFILE,
   id: "android-tablet",
   backColor: 0x697b80,
 };
 
-export function resolveDeviceShape(options: {
+export function resolveDeviceBodyProfile(options: {
   platform: DevicePlatform;
   name?: string;
   portraitAspect: number;
-}): DeviceShapeProfile {
+}): DeviceBodyProfile {
   const name = options.name ?? "";
   const namedTablet = /\b(ipad|tablet)\b/i.test(name);
   const namedPhone = /\b(iphone|phone)\b/i.test(name);

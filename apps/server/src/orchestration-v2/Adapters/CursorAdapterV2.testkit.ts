@@ -25,7 +25,7 @@ import {
   CURSOR_DEFAULT_INSTANCE_ID,
   cursorSdkModelSelection,
   makeCursorAgentOptions,
-  makeCursorAdapterV2,
+  createCursorAdapterV2,
 } from "@t3tools/provider-cursor/testing";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../RuntimePolicy.ts";
@@ -613,7 +613,7 @@ export function layer(
 
   return ProviderAdapterRegistry.layerFromAdaptersEffect(
     Effect.gen(function* () {
-      const adapter = yield* makeCursorAdapterV2({
+      const adapter = yield* createCursorAdapterV2({
         instanceId: CURSOR_DEFAULT_INSTANCE_ID,
         environment: yield* HostProcess.Environment,
       });

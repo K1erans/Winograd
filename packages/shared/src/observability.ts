@@ -16,7 +16,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Tracer from "effect/Tracer";
 import { OtlpResource, OtlpTracer, OtlpSerialization } from "effect/observability";
 
-import { makeAsyncRotatingFileSink } from "./logging.ts";
+import { createAsyncRotatingFileSink } from "./logging.ts";
 import { Predicate } from "effect";
 
 export const OtlpProtocol = Schema.Literals(["http/json", "http/protobuf"]);
@@ -491,7 +491,7 @@ const redactUrlCredentials = (text: string) =>
   text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
 
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
-  const sink = yield* makeAsyncRotatingFileSink({
+  const sink = yield* createAsyncRotatingFileSink({
     filePath: options.filePath,
     maxBytes: options.maxBytes,
     maxFiles: options.maxFiles,

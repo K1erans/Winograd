@@ -1695,11 +1695,11 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   });
 
   const turns: Array<{ endedAt: number; toRequest: number; turnEnd: number; turnMs: number }> = [];
-  let stopping = false;
+  const stopping = yield* Ref.make(false);
   let sequence = 0;
 
   const work = Effect.fn("serverMetrics.workingThread")(function* (threadId: string) {
-    while (!stopping) {
+    while (!(yield* Ref.get(stopping))) {
       const marker = `bench-run-${firstMarker + sequence++}`;
       const messageId = `bench-message-${marker}`;
       const done = yield* Deferred.make<string>();
@@ -1757,7 +1757,7 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
       const window = yield* server.measure(timing.windowSeconds);
       const to = yield* nowMs;
       // Every thread finishes the turn it is on, so the next window starts from idle threads.
-      stopping = true;
+      yield* Ref.set(stopping, true);
       yield* Effect.forEach(workers, Fiber.join, { discard: true });
       yield* client.healthy;
       const inside = turns.filter((turn) => turn.endedAt >= from && turn.endedAt <= to);

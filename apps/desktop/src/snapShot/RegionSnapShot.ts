@@ -152,7 +152,7 @@ export type RegionSnapShotPool = {
   readonly close: () => void;
 };
 
-export function makeRegionSnapShotPool(
+export function createRegionSnapShotPool(
   workerPath: string,
   start: (workerPath: string) => RegionSnapShotProcess = startRegionSnapShotProcess,
 ): RegionSnapShotPool {

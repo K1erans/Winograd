@@ -9789,7 +9789,7 @@ describe("AcpAdapterV2", () => {
             makeMockRuntime({
               childProcessSpawner,
               mockAgentPath,
-              environment: { T3_ACP_GROK_KILL_TASK_SHAPE: killScenario },
+              environment: { T3_ACP_GROK_KILL_TASK_SCENARIO: killScenario },
             })(input).pipe(Effect.flatMap(makeXAiPromptCompletionRuntime)),
         });
 

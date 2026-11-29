@@ -146,7 +146,7 @@ await Effect.runPromise(
     const results = [];
 
     for (const fixture of selectedFixtures) {
-      const generation = yield* CodexTextGeneration.makeCodexTextGeneration(
+      const generation = yield* CodexTextGeneration.createCodexTextGeneration(
         decodeSettings({ launchArgs: fixture.launchArgs }),
       );
 

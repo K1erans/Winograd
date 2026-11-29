@@ -178,7 +178,7 @@ describe("mobile background activity", () => {
 
           return Effect.void;
         },
-      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      } as never);
 
       const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
         getItem: () => Effect.succeed("device"),

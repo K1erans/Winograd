@@ -119,7 +119,7 @@ export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
     baseUrl: remoteApiBaseUrl(httpBaseUrl),
   });
 
-export const makeEnvironmentHttpApiGroupClient = <
+export const createEnvironmentHttpApiGroupClient = <
   Group extends keyof typeof EnvironmentHttpApi.groups,
 >(
   httpBaseUrl: string,
@@ -133,7 +133,7 @@ export const makeEnvironmentHttpApiGroupClient = <
     }),
   );
 
-export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) =>
+export const createEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) =>
   HttpApiClient.urlBuilder(EnvironmentHttpApi, {
     baseUrl: remoteApiBaseUrl(httpBaseUrl),
   });

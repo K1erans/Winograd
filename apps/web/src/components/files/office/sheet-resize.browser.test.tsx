@@ -1,4 +1,3 @@
-import { createElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import JSZip from "jszip";
@@ -309,12 +308,12 @@ it("requests current dimensions after resizing and scrolling away and back befor
   const onError = vi.fn();
 
   await using screen = await render(
-    createElement(Spreadsheet, {
-      bytes,
-      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
-      onDetails: vi.fn(),
-      onError,
-    }),
+    <Spreadsheet
+      bytes={bytes}
+      view={{ digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } }}
+      onDetails={vi.fn()}
+      onError={onError}
+    />,
     { container },
   );
 
@@ -412,21 +411,16 @@ it("Escape cancels a column resize without closing the panel sheet", async () =>
   const onCloseSheet = vi.fn();
 
   await using _screen = await render(
-    createElement(RightPanelSheet, {
-      animationDurationMs: 0,
-      open: true,
-      onClose: onCloseSheet,
-      children: createElement(
-        "div",
-        { style: { display: "flex", width: "300px", height: "300px" } },
-        createElement(Spreadsheet, {
-          bytes,
-          view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
-          onDetails: vi.fn(),
-          onError: vi.fn(),
-        }),
-      ),
-    }),
+    <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
+      <div style={{ display: "flex", width: "300px", height: "300px" }}>
+        <Spreadsheet
+          bytes={bytes}
+          view={{ digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } }}
+          onDetails={vi.fn()}
+          onError={vi.fn()}
+        />
+      </div>
+    </RightPanelSheet>,
   );
 
   const grid = page.getByRole("grid", { name: "Sample" });

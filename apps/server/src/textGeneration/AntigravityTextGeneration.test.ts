@@ -27,7 +27,7 @@ import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessio
 import {
   type AntigravityTextGenerationOptions,
   isAntigravityTextGenerationAvailable,
-  makeAntigravityTextGeneration,
+  createAntigravityTextGeneration,
 } from "./AntigravityTextGeneration.ts";
 import { Predicate, Match } from "effect";
 
@@ -328,7 +328,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       } satisfies TextRuntime;
     });
 
-  const textGeneration = yield* makeAntigravityTextGeneration({
+  const textGeneration = yield* createAntigravityTextGeneration({
     profileDirectory,
     makeRuntime,
     withProcess,

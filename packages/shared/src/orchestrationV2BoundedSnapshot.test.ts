@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -43,8 +44,8 @@ function item(
     exitCode: 0,
     startedAt: null,
     completedAt: null,
-    updatedAt: "2026-10-01T00:00:00.000Z",
-  } as unknown as OrchestrationV2TurnItem;
+    updatedAt: DateTime.makeUnsafe("2026-10-01T00:00:00.000Z"),
+  } as OrchestrationV2TurnItem;
 }
 
 function row(

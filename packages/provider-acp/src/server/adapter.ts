@@ -88,7 +88,7 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import { createAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -99,7 +99,7 @@ import {
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
   findModelConfigOption,
-  makeAcpUnreadToolCalls,
+  createAcpUnreadToolCalls,
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionUpdateEvent,
@@ -121,7 +121,7 @@ import {
   acpPermissionDisposition,
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
-  makeAcpClientPolicyGrants,
+  createAcpClientPolicyGrants,
   unknownRecord,
 } from "./clientPolicy.ts";
 import {
@@ -130,7 +130,7 @@ import {
   type ElicitationQuestionForm,
 } from "./elicitationForm.ts";
 import {
-  makeAcpClientTerminals,
+  createAcpClientTerminals,
   resolveEmbeddedTerminalContent,
   type AcpClientTerminals,
 } from "./clientTerminals.ts";
@@ -2824,7 +2824,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clientTerminals: AcpClientTerminals | undefined =
           options.clientTerminals === undefined
             ? undefined
-            : yield* makeAcpClientTerminals({
+            : yield* createAcpClientTerminals({
                 defaultCwd: input.runtimePolicy.cwd ?? process.cwd(),
                 environment: options.clientTerminals.environment,
                 shellCommands: options.clientTerminals.shellCommands,
@@ -2936,7 +2936,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
 
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
-        const clientPolicyGrants = makeAcpClientPolicyGrants();
+        const clientPolicyGrants = createAcpClientPolicyGrants();
 
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
@@ -2980,7 +2980,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Reported through hasPendingBackgroundWorkForThread so the run keeps ingesting their replies.
         const trailingTranscriptDrains = new Set<ActiveAcpSubagent>();
-        const unreadToolCalls = makeAcpUnreadToolCalls();
+        const unreadToolCalls = createAcpUnreadToolCalls();
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
 
@@ -9917,7 +9917,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return undefined;
           }
 
-          const mcpBridge = yield* makeAcpMcpOverAcpBridge({
+          const mcpBridge = yield* createAcpMcpOverAcpBridge({
             endpoint: mcpContext.endpoint,
             authorization: mcpContext.authorization,
             toolExposure: mcpContext.bridgeToolExposure,

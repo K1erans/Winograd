@@ -32,7 +32,7 @@ import { coalescedRun } from "../../lib/coalescedRun";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
 import { isDraftThreadRoute } from "../threads/thread-route-state";
-import { makeIncomingShareImports } from "../threads/incomingShareImport";
+import { createIncomingShareImports } from "../threads/incomingShareImport";
 import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-state";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -390,8 +390,8 @@ async function releaseShareReservation(
   publish(await incomingShareInbox.releaseReservation(shareId, expectedDestination));
 }
 
-/** Moves shares into new-task drafts; see makeIncomingShareImports. */
-export const incomingShareImports = makeIncomingShareImports({
+/** Moves shares into new-task drafts; see createIncomingShareImports. */
+export const incomingShareImports = createIncomingShareImports({
   registry: appAtomRegistry,
   getShare: (shareId) => snapshot.drafts.find((draft) => draft.id === shareId) ?? null,
   reserve: reserveShare,

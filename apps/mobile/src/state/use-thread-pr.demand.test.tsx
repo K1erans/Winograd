@@ -126,7 +126,7 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
       }),
       session: yield* SubscriptionRef.make(
         // SAFETY: the summary hook only calls these two client methods and awaits `ready`.
-        Option.some({
+        Option.some<RpcSession>({
           client: {
             [WS_METHODS.pullRequestsSummary]: (input: PullRequestRef) =>
               Effect.gen(function* () {
@@ -149,7 +149,7 @@ const setup = Effect.fn("TestThreadPr.setup")(function* () {
             [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
           },
           ready: Effect.void,
-        } as unknown as RpcSession),
+        } as never),
       ),
       prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
       connect: Effect.void,

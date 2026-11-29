@@ -44,6 +44,7 @@ import {
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import {
   isNonRepositoryGitStderr,
@@ -61,6 +62,9 @@ import { Predicate, Match } from "effect";
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
 const decodeVcsListRefsResult = Schema.decodeUnknownSync(VcsListRefsResult);
+
+// Checks internal paths against the server config each driver is built with.
+const makeCoreDriver = () => makeGitVcsDriverCore().pipe(Effect.provide(ServerInternalPaths.layer));
 
 const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-git-vcs-driver-test-",
@@ -141,7 +145,7 @@ const makeDriverReleasingLock = (
       }),
     );
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provide(layerServerConfig),
     );
@@ -189,7 +193,7 @@ it.effect("runs background Git in its own lane so user commands never queue behi
       }),
     );
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provide(layerServerConfig),
     );
@@ -232,7 +236,7 @@ describe("Git output collection", () => {
     Stream.fromIterable(Array.from(new TextEncoder().encode(text), (byte) => Uint8Array.of(byte)));
 
   const makeDriver = (output: { stdout?: string; stderr?: string }) =>
-    makeGitVcsDriverCore().pipe(
+    makeCoreDriver().pipe(
       Effect.provideService(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make(() =>
@@ -569,7 +573,7 @@ it.effect.each([
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -701,7 +705,7 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
           return delegate.spawn(command);
         });
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -779,7 +783,7 @@ it.effect.each(["bare", "unborn"] as const)(
           );
         });
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -899,7 +903,7 @@ it.effect.each(["on a branch", "detached", "unborn"] as const)(
           return delegate.spawn(command);
         });
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -1032,7 +1036,7 @@ it.effect("resolves a branch's base once while its refs and branch config are un
           : delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1155,7 +1159,7 @@ it.effect("keeps a branch's base cached while only other refs' commits move", ()
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1226,7 +1230,7 @@ it.effect("rereads the base after a nested remote's HEAD is retargeted", () =>
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1280,7 +1284,7 @@ it.effect("keeps the base cached when a remote branch has a HEAD path component"
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1327,7 +1331,7 @@ it.effect("keeps one cached base per branch however often its refs change", () =
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1389,7 +1393,7 @@ it.effect.each([
         ),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1510,7 +1514,7 @@ it.effect(
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -1572,7 +1576,7 @@ it.effect("invalidates cached metadata after interrupted worktree creation", () 
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -1655,7 +1659,7 @@ describe("pullCurrentBranch", () => {
         }),
       );
 
-      return yield* makeGitVcsDriverCore().pipe(
+      return yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, paddingSpawner),
       );
     });
@@ -1726,7 +1730,7 @@ describe("pullCurrentBranch", () => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -1804,7 +1808,7 @@ describe("pullCurrentBranch", () => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -1913,7 +1917,7 @@ describe("pullCurrentBranch", () => {
             }),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
 
@@ -2028,7 +2032,7 @@ describe("pullCurrentBranch", () => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -2096,7 +2100,7 @@ describe("pullCurrentBranch", () => {
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -2124,7 +2128,7 @@ describe("pullCurrentBranch", () => {
       yield* git(cwd, ["remote", "add", "origin", remote]);
       yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
       yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
-      const driver = yield* makeGitVcsDriverCore();
+      const driver = yield* makeCoreDriver();
 
       const result = yield* driver.pullCurrentBranch(cwd);
 
@@ -2228,7 +2232,7 @@ describe("pullCurrentBranch", () => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -2320,7 +2324,7 @@ describe("pullCurrentBranch", () => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
 
@@ -2389,7 +2393,7 @@ it.effect.each(["a T3 branch creation", "an external worktree addition"] as cons
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, coordinatingSpawner),
         );
 
@@ -2438,7 +2442,7 @@ it.effect("a refreshed ref list reads the current branch and repository paths on
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner),
       );
 
@@ -2493,7 +2497,7 @@ it.effect("keeps cached branch occupancy when Git cannot rescan worktrees", () =
           : delegate.spawn(command),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -2532,7 +2536,7 @@ it.effect("superseded ref snapshots of one repository do not evict another's", (
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
       );
 
@@ -2587,7 +2591,7 @@ it.effect("invalidates a ref snapshot when a mutation fails after changing Git",
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, partiallyFailingSpawner),
       );
 
@@ -2663,7 +2667,7 @@ it.effect("marks the current branch when worktree metadata is unavailable", () =
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, incompleteMetadataSpawner),
       );
 
@@ -2712,7 +2716,7 @@ it.effect("ignores worktree metadata for directories that no longer exist", () =
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, staleWorktreeSpawner),
       );
 
@@ -2767,7 +2771,7 @@ it.effect("reads worktrees from git that rejects worktree list -z", () =>
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, oldGitSpawner),
       );
 
@@ -2819,7 +2823,7 @@ it.effect("commits selected files with git that rejects --pathspec-from-file", (
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, oldGitSpawner),
       );
 
@@ -2988,7 +2992,7 @@ it.effect.each([
       }),
     );
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -3038,7 +3042,7 @@ it.effect("retries a fetch that lost a ref update to another Git process", () =>
       }),
     );
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -3068,7 +3072,7 @@ it.effect("does not fetch for status when the branch tracks a local branch", () 
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
@@ -3102,7 +3106,7 @@ it.effect("does not fetch for status when the automatic fetch interval is zero",
         return delegate.spawn(command);
       });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(VcsAutomaticFetchInterval, Effect.succeed(Duration.zero)),
       );
@@ -3156,7 +3160,7 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
       }),
     );
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -3213,7 +3217,7 @@ it.effect("cancels a slow submodule checkout without reporting best-effort succe
       return Effect.succeed(makeSuccessfulHandle(""));
     });
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -3271,7 +3275,7 @@ it.effect.each(["healthy", "hung"] as const)("bounds a %s remote fetch at five m
       ),
     );
 
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const driver = yield* makeCoreDriver().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -3620,7 +3624,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             return delegate.spawn(command);
           });
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
           );
@@ -3685,7 +3689,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           return delegate.spawn(command);
         });
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -3737,7 +3741,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -4316,7 +4320,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             return delegate.spawn(command);
           });
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
 
@@ -4392,7 +4396,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           return delegate.spawn(command);
         });
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -4459,7 +4463,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             }),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
           );
@@ -4525,7 +4529,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             : delegate.spawn(command),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -4784,7 +4788,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             );
           });
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failingLsFilesSpawner),
             Effect.provide(layerServerConfig),
           );
@@ -5857,7 +5861,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -6343,7 +6347,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             return delegate.spawn(command);
           });
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
 
@@ -6448,7 +6452,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               : delegate.spawn(command),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           );
 
@@ -7791,7 +7795,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             }),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
           );
@@ -8084,7 +8088,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             }),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
           );
@@ -8599,7 +8603,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
           Effect.provide(layerServerConfig),
         );
@@ -8836,7 +8840,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -9410,7 +9414,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               : delegate.spawn(command),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
           );
@@ -9913,7 +9917,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               : delegate.spawn(command),
           );
 
-          const driver = yield* makeGitVcsDriverCore().pipe(
+          const driver = yield* makeCoreDriver().pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.provide(layerServerConfig),
           );
@@ -9970,7 +9974,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        const driver = yield* makeGitVcsDriverCore().pipe(
+        const driver = yield* makeCoreDriver().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
@@ -12086,7 +12090,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
       NodeFS.writeFileSync(hook, `#!/bin/sh\necho pre-push >> '${repo.ran}'\n`, { mode: 0o755 });
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(FileSystem.FileSystem, services.fileSystem),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, services.spawner),
       );
@@ -12851,7 +12855,7 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provide(layerServerConfig),
       );
@@ -12922,7 +12926,7 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
         }),
       );
 
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      const driver = yield* makeCoreDriver().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provide(layerServerConfig),
       );

@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { createCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
 export function subscribeChatGptHandoff(
   input: ChatGptHandoffInput,
@@ -40,7 +40,7 @@ export function subscribeChatGptHandoff(
         }),
       });
 
-      const auth = yield* makeCodexChatGptAuth({
+      const auth = yield* createCodexChatGptAuth({
         ...endpoints,
         instanceId: input.instanceId,
         reconnectProfile: input.profile,

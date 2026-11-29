@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import type { UploadOptions } from "expo-file-system";
 import { describe, expect, it } from "@effect/vitest";
@@ -26,15 +27,16 @@ const mocks = vi.hoisted(() => ({
   // Verification and minting run as Effects; tests steer them with the settled results above.
   settledEffect: (
     Effect: typeof import("effect/Effect"),
-    settle: () => Promise<{
-      readonly _tag: string;
-      readonly value?: unknown;
-      readonly error?: object;
-    }>,
+    settle: () => Promise<
+      | { readonly _tag: "Success"; readonly value: unknown }
+      | { readonly _tag: "Failure"; readonly error: object }
+    >,
   ) =>
     Effect.promise(settle).pipe(
       Effect.flatMap((result) =>
-        result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result.error),
+        Predicate.isTagged(result, "Success")
+          ? Effect.succeed(result.value)
+          : Effect.fail(result.error),
       ),
     ),
 }));

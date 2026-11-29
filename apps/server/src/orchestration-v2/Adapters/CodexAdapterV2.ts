@@ -7,13 +7,13 @@ import {
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import { createProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
   type McpToolPresentation,
 } from "../../provider/CodexToolPresentation.ts";
 import {
-  makeCodexTurnTokenUsageState,
+  createCodexTurnTokenUsageState,
   getCodexTurnAccumulator,
   accumulateCodexTurnTokenUsage,
   completeCodexTurnTokenUsage,
@@ -2608,7 +2608,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           let state = turnTokenUsageByThread.get(nativeThreadId);
 
           if (!state) {
-            state = makeCodexTurnTokenUsageState();
+            state = createCodexTurnTokenUsageState();
             turnTokenUsageByThread.set(nativeThreadId, state);
           }
 
@@ -4760,7 +4760,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           { turnId: string; nativeItemId: string; stream: "summary" | "content"; index: number }
         >();
 
-        const reasoningDeltas = yield* makeProviderTextDeltaCoalescer({
+        const reasoningDeltas = yield* createProviderTextDeltaCoalescer({
           flushIntervalMs: CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
@@ -4855,7 +4855,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
         });
 
-        const agentMessageDeltas = yield* makeProviderTextDeltaCoalescer({
+        const agentMessageDeltas = yield* createProviderTextDeltaCoalescer({
           flushIntervalMs: CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
@@ -5575,7 +5575,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           return { node, plan, turnItem };
         });
 
-        const planDeltas = yield* makeProviderTextDeltaCoalescer({
+        const planDeltas = yield* createProviderTextDeltaCoalescer({
           flushIntervalMs: CODEX_PLAN_DELTA_FLUSH_INTERVAL_MS,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */

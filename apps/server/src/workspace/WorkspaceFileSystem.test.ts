@@ -17,6 +17,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
+import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -108,7 +109,9 @@ const makeWslHost = Effect.gen(function* () {
   const { mountRoot, underWsl } = yield* makeFakeWslHost;
 
   const service = yield* underWsl(
-    WorkspaceFileSystem.make.pipe(Effect.provide(layerKnownWorkspacesTest)),
+    WorkspaceFileSystem.make.pipe(
+      Effect.provide(ServerInternalPaths.layer.pipe(Layer.provideMerge(layerKnownWorkspacesTest))),
+    ),
   );
 
   return { mountRoot, service, underWsl };
@@ -186,6 +189,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const statted: Array<string> = [];
 
         const service = yield* WorkspaceFileSystem.make.pipe(
+          Effect.provide(ServerInternalPaths.layer),
           Effect.provideService(
             FileSystem.FileSystem,
             FileSystem.FileSystem.of({
@@ -506,7 +510,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     it.effect("reads the network path it checked", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.make.pipe(
-          Effect.provide(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
+          Effect.provide(
+            ServerInternalPaths.layer.pipe(
+              Layer.provideMerge(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
+            ),
+          ),
         );
 
         // Rejects without touching the filesystem, so a Windows runner never looks the share up.

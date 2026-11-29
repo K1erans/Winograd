@@ -130,7 +130,7 @@ interface AstNode {
   readonly test?: AstNode;
 }
 
-const isAstNode = (value: unknown): value is AstNode =>
+const isAstNode = <Value>(value: Value): value is Value & AstNode =>
   Predicate.isObjectOrArray(value) && "type" in value && Predicate.isString(value.type);
 
 function walkAst<Value>(

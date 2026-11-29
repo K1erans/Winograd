@@ -695,7 +695,7 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
     const needReason = choices.filter((choice) => choice.requireReason).map((c) => c.value);
     const free = values.filter((value) => !needReason.includes(value));
 
-    const answer = (picks: ReadonlyArray<string>, reason: Schema.Top) =>
+    const answer = <Reason extends Schema.Top>(picks: ReadonlyArray<string>, reason: Reason) =>
       Schema.Struct({ choice: Schema.Literals(picks), reason, ...answeredFields });
 
     const optionalReason = answer(free, Schema.optional(Schema.String));
@@ -723,14 +723,10 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
 
     if (options.data !== undefined) request.data = options.data;
 
+    // SAFETY: `returns` decodes `choice` to one of `values`, which are `Choices`' values.
     return Effect.orDie(
-      waitAs("ask", name, {
-        // SAFETY: `returns` decodes `choice` to one of `values`, which are `Choices`' values.
-        returns: returns as unknown as Schema.Codec<AskAnswer<ChoiceValue<Choices[number]>>>,
-        timeout: options.timeout,
-        request,
-      }),
-    );
+      waitAs("ask", name, { returns, timeout: options.timeout, request }),
+    ) as Effect.Effect<Option.Option<AskAnswer<ChoiceValue<Choices[number]>>>, never, InRun>;
   });
 
 /**

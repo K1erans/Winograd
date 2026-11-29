@@ -1,6 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -50,7 +52,12 @@ export function managedWorktreesDirectories(
 }
 
 // Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch.
-export const makeIsManagedWorktreePath = Effect.gen(function* () {
+export class ManagedWorktreePaths extends Context.Service<
+  ManagedWorktreePaths,
+  { readonly isManagedWorktreePath: (worktreePath: string) => Effect.Effect<boolean> }
+>()("wino/worktreesDirectory/ManagedWorktreePaths") {}
+
+const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -68,7 +75,9 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       }),
     );
 
-  return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
+  const isManagedWorktreePath = Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (
+    worktreePath: string,
+  ) {
     // git resolves a relative path against the project, not the server cwd.
     if (!path.isAbsolute(worktreePath)) return false;
 
@@ -106,4 +115,8 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       );
     });
   });
+
+  return ManagedWorktreePaths.of({ isManagedWorktreePath });
 });
+
+export const layer = Layer.effect(ManagedWorktreePaths, make);

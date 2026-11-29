@@ -249,7 +249,7 @@ function antigravityRuntimeModes(
     : RUNTIME_MODES_WITHOUT_AUTO;
 }
 
-export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
+export const createAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
   settings: AntigravitySettings,
   options: AntigravityProviderOptions,
 ) {

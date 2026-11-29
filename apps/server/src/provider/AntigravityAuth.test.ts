@@ -15,7 +15,7 @@ import * as AcpErrors from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/compat";
 
 import {
-  makeAntigravityAuth,
+  createAntigravityAuth,
   type AntigravityAuth,
   type AntigravityAuthRuntime,
 } from "./AntigravityAuth.ts";
@@ -84,7 +84,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   let forwarded = 0;
   let catalog = ["previous-account-model"];
 
-  const auth = yield* makeAntigravityAuth({
+  const auth = yield* createAntigravityAuth({
     instanceId,
     makeRuntime: (input) =>
       Effect.gen(function* () {

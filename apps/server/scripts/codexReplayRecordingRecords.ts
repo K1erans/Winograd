@@ -37,7 +37,7 @@ interface CodexReplayRecordingMachine {
   readonly checkout: string;
 }
 
-export function isCodexRecordedArray(
+function isCodexRecordedArray(
   value: CodexRecordedValue,
 ): value is ReadonlyArray<CodexRecordedValue> {
   return Array.isArray(value);
@@ -53,7 +53,10 @@ function replayValueForKey(key: string | undefined): string | undefined {
   return undefined;
 }
 
-function withWorkspacePlaceholder(value: CodexRecordedValue, workspace: string): CodexRecordedValue {
+function withWorkspacePlaceholder(
+  value: CodexRecordedValue,
+  workspace: string,
+): CodexRecordedValue {
   if (value === workspace) {
     return REPLAY_WORKSPACE_PLACEHOLDER;
   }

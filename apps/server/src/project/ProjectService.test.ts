@@ -45,8 +45,15 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as WorktreeContainer from "./worktreeContainer.ts";
+import * as WorktreesDirectory from "../worktreesDirectory.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
+
+const layerWorktreeChecks = Layer.merge(
+  WorktreesDirectory.layer,
+  WorktreeContainer.layer.pipe(Layer.provide(ProcessRunner.layer)),
+);
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
   normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -1184,6 +1191,7 @@ it.effect("serializes two projects claiming the same workspace root", () =>
     });
 
     const service = yield* ProjectService.make.pipe(
+      Effect.provide(layerWorktreeChecks),
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
 
@@ -1242,6 +1250,7 @@ it.effect("keeps a folder added while a scan of the project folder waited to com
     });
 
     const service = yield* ProjectService.make.pipe(
+      Effect.provide(layerWorktreeChecks),
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
 
@@ -1297,6 +1306,7 @@ it.effect("rejects an update that waited on the lock while its project was delet
     });
 
     const service = yield* ProjectService.make.pipe(
+      Effect.provide(layerWorktreeChecks),
       Effect.provideService(EventSink.EventSinkV2, gatedSink),
     );
 

@@ -82,21 +82,18 @@ import { installSubscriptionUsageRefresh } from "./useSubscriptionUsage";
 const registry = appAtomRegistry;
 
 // SAFETY: the mocked catalog, presentation and shell modules above build these as writable atoms.
-const catalogAtom = environmentCatalog.catalogValueAtom as unknown as Atom.Writable<{
-  isReady: boolean;
-}>;
+const catalogAtom: Atom.Writable<{ isReady: boolean }> =
+  environmentCatalog.catalogValueAtom as never;
 
 // SAFETY: as above, the mocked presentation module's atom is writable.
-const presentationsAtom = environmentPresentations.presentationsAtom as unknown as Atom.Writable<
-  Map<string, { connection: { phase: string } }>
->;
+const presentationsAtom: Atom.Writable<Map<string, { connection: { phase: string } }>> =
+  environmentPresentations.presentationsAtom as never;
 
 // SAFETY: as above, the mocked shell module's atoms are writable.
-const shellAtom = (environmentId: EnvironmentId) =>
-  environmentShell.stateValueAtom(environmentId) as unknown as Atom.Writable<{
-    status: string;
-    error: Option.Option<string>;
-  }>;
+const shellAtom = (
+  environmentId: EnvironmentId,
+): Atom.Writable<{ status: string; error: Option.Option<string> }> =>
+  environmentShell.stateValueAtom(environmentId) as never;
 
 const connected = EnvironmentId.make("env-connected");
 const connecting = EnvironmentId.make("env-connecting");

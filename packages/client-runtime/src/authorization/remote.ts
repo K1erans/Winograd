@@ -19,7 +19,7 @@ import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   executeEnvironmentHttpRequest,
-  makeEnvironmentHttpApiGroupClient,
+  createEnvironmentHttpApiGroupClient,
   RemoteEnvironmentAuthUndeclaredStatusError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
@@ -150,7 +150,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly dpopProof: string;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
 
   const response = yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
@@ -188,7 +188,7 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
 
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
@@ -222,7 +222,7 @@ export const fetchRemoteSessionState = Effect.fn(
   readonly bearerToken: string;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
 
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/api/auth/session"),
@@ -267,7 +267,7 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   readonly use?: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const headers = { authorization: `Bearer ${input.bearerToken}` };
 
   return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
@@ -292,7 +292,7 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
   readonly fallbackProof?: Effect.Effect<string, E>;
   readonly timeoutMs?: number;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* createEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const fallbackProof = input.fallbackProof;
 
   return yield* issueWebSocketTicketWithFallback(

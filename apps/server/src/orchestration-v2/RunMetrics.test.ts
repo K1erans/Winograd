@@ -25,7 +25,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { makeRunOutcomeRecorder } from "./RunMetrics.ts";
+import { createRunOutcomeRecorder } from "./RunMetrics.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const threadId = ThreadId.make("thread:metrics");
@@ -58,7 +58,7 @@ const runUpdated = (
 
 // Prepare inside the transaction, record after its commit, as the EventSink does.
 const commitWith =
-  (recorder: ReturnType<typeof makeRunOutcomeRecorder<unknown>>) =>
+  (recorder: ReturnType<typeof createRunOutcomeRecorder<unknown>>) =>
   (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
     recorder.prepare(events).pipe(Effect.flatMap(recorder.record));
 
@@ -72,11 +72,11 @@ const runSnapshots = (provider: string) =>
     ),
   );
 
-describe("makeRunOutcomeRecorder", () => {
+describe("createRunOutcomeRecorder", () => {
   it.effect("records a finished run once, labelled, with its queue wait and duration", () =>
     Effect.gen(function* () {
       // A subagent thread's first run carries no delegatedTaskId; only its lineage says delegated.
-      const recorder = makeRunOutcomeRecorder(() => Effect.succeed(true));
+      const recorder = createRunOutcomeRecorder(() => Effect.succeed(true));
       const record = commitWith(recorder);
 
       const finished = {
@@ -117,7 +117,7 @@ describe("makeRunOutcomeRecorder", () => {
 
   it.effect("labels a run on Antigravity's default model with the default's family", () =>
     Effect.gen(function* () {
-      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
+      const record = commitWith(createRunOutcomeRecorder(() => Effect.succeed(false)));
       // `antigravity-default` is what a thread stores when it stays on Antigravity's default, Gemini 4 Neon.
       yield* record([
         runUpdated(1, "antigravity", {
@@ -143,7 +143,7 @@ describe("makeRunOutcomeRecorder", () => {
   it.effect("does not count a rollback of a run that already finished", () =>
     Effect.gen(function* () {
       // A fresh recorder stands in for a restart, which forgets the runs already counted.
-      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
+      const record = commitWith(createRunOutcomeRecorder(() => Effect.succeed(false)));
       yield* record([
         runUpdated(1, "p2", {
           id: RunId.make("run:metrics:rolled-back"),

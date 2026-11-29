@@ -1025,7 +1025,7 @@ interface CodexAppServerHelperLaunch {
 }
 
 /** Reuses one app-server per launch identity; each read runs on the warm process. */
-export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
+export const createCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(function* () {
   const helpers = yield* RcMap.make({
     lookup: (launch: CodexAppServerHelperLaunch) =>
       withCodexAppServerClient({ ...launch, cwd: process.cwd() }).pipe(
@@ -1078,10 +1078,10 @@ export const makeCodexAppServerHelper = Effect.fn("makeCodexAppServerHelper")(fu
 });
 
 /** Reuses one app-server per launch identity; each read passes its cwd and rescans from disk. */
-export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* (
-  existingHelper?: Effect.Success<ReturnType<typeof makeCodexAppServerHelper>>,
+export const createCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* (
+  existingHelper?: Effect.Success<ReturnType<typeof createCodexAppServerHelper>>,
 ) {
-  const helper = existingHelper ?? (yield* makeCodexAppServerHelper());
+  const helper = existingHelper ?? (yield* createCodexAppServerHelper());
 
   return Effect.fn("CodexSkillsProbe.probe")(function* (input: {
     readonly binaryPath: string;
@@ -1101,7 +1101,7 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
 });
 
 export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function* (input: {
-  readonly helper: Effect.Success<ReturnType<typeof makeCodexAppServerHelper>>;
+  readonly helper: Effect.Success<ReturnType<typeof createCodexAppServerHelper>>;
   readonly codexSettings: CodexSettings;
   readonly environment?: NodeJS.ProcessEnv;
 }) {

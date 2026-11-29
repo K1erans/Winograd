@@ -932,14 +932,15 @@ const make = Effect.fn("makeWithDatabase")(function* (
     const statementFor = (sql: string, params: ReadonlyArray<unknown>) =>
       hasLargeBinding(params) ? prepare(sql) : Cache.get(prepareCache, sql);
 
-    const runStatement = (
+    const runStatementWith = <Summary>(
       statement: NodeSqlite.StatementSync,
       params: ReadonlyArray<unknown>,
-      mode: "rows" | "raw" | "values" = "rows",
+      mode: "rows" | "raw" | "values",
+      summarize: (changes: NodeSqlite.StatementResultingChanges) => Summary,
     ) =>
-      Effect.withFiber<ReadonlyArray<any>, SqlError>((fiber) => {
+      Effect.withFiber<ReadonlyArray<any> | Summary, SqlError>((fiber) => {
         let arrays = false;
-        let result: Exit.Exit<ReadonlyArray<unknown>, SqlError>;
+        let result: Exit.Exit<ReadonlyArray<unknown> | Summary, SqlError>;
 
         try {
           statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
@@ -956,11 +957,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
             // result is read as BigInt.
             if (mode !== "raw") statement.setReadBigInts(true);
             // SAFETY: params come from the SQL compiler as SQLite bind values; node:sqlite validates them.
-            const value = statement.run(...(params as any));
-            // SAFETY: raw mode hands the run summary through unchanged, as @effect/sql-sqlite-node does.
-            result = Exit.succeed(
-              mode === "raw" ? (value as unknown as ReadonlyArray<unknown>) : [],
-            );
+            result = Exit.succeed(summarize(statement.run(...(params as any))));
           }
         } catch (cause) {
           result = Exit.fail(
@@ -989,9 +986,19 @@ const make = Effect.fn("makeWithDatabase")(function* (
         return result;
       });
 
-    const run = (sql: string, params: ReadonlyArray<unknown>, raw = false) =>
+    const runStatement = (
+      statement: NodeSqlite.StatementSync,
+      params: ReadonlyArray<unknown>,
+      mode: "rows" | "values" = "rows",
+    ) => runStatementWith(statement, params, mode, () => []);
+
+    const run = (sql: string, params: ReadonlyArray<unknown>) =>
+      Effect.flatMap(statementFor(sql, params), (statement) => runStatement(statement, params));
+
+    // Raw mode hands the run summary through unchanged, as @effect/sql-sqlite-node does.
+    const runRaw = (sql: string, params: ReadonlyArray<unknown>) =>
       Effect.flatMap(statementFor(sql, params), (statement) =>
-        runStatement(statement, params, raw ? "raw" : "rows"),
+        runStatementWith(statement, params, "raw", (changes) => changes),
       );
 
     const runValues = (sql: string, params: ReadonlyArray<unknown>) =>
@@ -1004,7 +1011,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         return rowTransform ? Effect.map(run(sql, params), rowTransform) : run(sql, params);
       },
       executeRaw(sql, params) {
-        return run(sql, params, true);
+        return runRaw(sql, params);
       },
       executeValues(sql, params) {
         return runValues(sql, params);

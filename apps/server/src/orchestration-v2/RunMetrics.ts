@@ -42,7 +42,7 @@ export interface RunOutcome {
  * `prepare` must read inside the write transaction; `record` must do no I/O under the publish lane,
  * or it can deadlock with a writer holding the connection while waiting for that lane.
  */
-export const makeRunOutcomeRecorder = <E>(
+export const createRunOutcomeRecorder = <E>(
   isSubagentThread: (threadId: ThreadId) => Effect.Effect<boolean, E>,
 ) => {
   const counted = new Set<string>();

@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import { readHoldWebhooksWhileOffline, readRelayConnection } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { makeRelayEnvironmentClient } from "./relayEnvironmentClient.ts";
+import { createRelayEnvironmentClient } from "./relayEnvironmentClient.ts";
 
 const wakeHeldHooks = Effect.fn("HeldHooksWaker.wake")(function* () {
   if (!(yield* readHoldWebhooksWhileOffline)) return false;
@@ -14,7 +14,7 @@ const wakeHeldHooks = Effect.fn("HeldHooksWaker.wake")(function* () {
 
   if (connection === null) return false;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
-  const client = yield* makeRelayEnvironmentClient(connection);
+  const client = yield* createRelayEnvironmentClient(connection);
   const { pending } = yield* client.server.wakeHeldHooks({ params: { environmentId } });
   yield* Effect.annotateCurrentSpan({ "relay.inbox.pending": pending });
 

@@ -12,10 +12,10 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
-import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+import { createCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
-import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
+import { createCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
@@ -35,7 +35,7 @@ import { HttpClient } from "effect/http";
 
 const DRIVER = ProviderDriverKind.make("codex");
 
-export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
+export const createManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
   input: ProviderDriverCreateInput<CodexSettings>,
 ) {
   const { instanceId, enabled, displayName, accentColor, config } = input;
@@ -45,7 +45,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
 
-  const runtime = yield* makeCodexManagedRuntime({
+  const runtime = yield* createCodexManagedRuntime({
     instanceId,
     enabled,
     config,
@@ -320,7 +320,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     ),
   );
 
-  const nativeGeneration = yield* makeCodexTextGeneration(
+  const nativeGeneration = yield* createCodexTextGeneration(
     config,
     undefined,
     models,

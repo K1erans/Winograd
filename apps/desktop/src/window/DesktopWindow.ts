@@ -182,6 +182,12 @@ function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
   return shouldUseDarkColors ? "#000000" : "#ffffff";
 }
 
+/** What the app preload receives on each channel the main process pushes to the renderer. */
+interface RendererEvents {
+  readonly [MENU_ACTION_CHANNEL]: string;
+  readonly [SNAP_SHOT_EVENT_CHANNEL]: DesktopSnapShotEvent;
+}
+
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
 
 // A window snapped to a display edge can be reported 1px past that edge.
@@ -1340,9 +1346,11 @@ export const make = Effect.gen(function* () {
     Effect.withSpan("desktop.window.showConnectingSplash"),
   );
 
-  const dispatchRendererEvent = Effect.fn("desktop.window.dispatchRendererEvent")(function* (
-    channel: string,
-    payload: unknown,
+  const dispatchRendererEvent = Effect.fn("desktop.window.dispatchRendererEvent")(function* <
+    Channel extends keyof RendererEvents,
+  >(
+    channel: Channel,
+    payload: RendererEvents[Channel],
     { reveal = true }: { readonly reveal?: boolean } = {},
   ) {
     if (yield* desktopState.isQuitting) return;

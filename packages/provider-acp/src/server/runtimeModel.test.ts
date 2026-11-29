@@ -10,7 +10,7 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
-  makeAcpUnreadToolCalls,
+  createAcpUnreadToolCalls,
   MAX_UNREAD_TOOL_CALLS,
   mergeToolCallState,
   parsePermissionRequest,
@@ -733,7 +733,7 @@ describe("AcpRuntimeModel", () => {
   });
 
   it("records the tool calls a dropped notification may have described", () => {
-    const unread = makeAcpUnreadToolCalls();
+    const unread = createAcpUnreadToolCalls();
     unread.add({ sessionId: "session-1", toolCallId: "tool-1" }, ["tool-9"]);
     expect(unread.has("session-1", "tool-1")).toBe(true);
     expect(unread.has("session-1", "tool-9")).toBe(false);
@@ -753,7 +753,7 @@ describe("AcpRuntimeModel", () => {
   });
 
   it("counts every tool call as unread once too many are recorded", () => {
-    const unread = makeAcpUnreadToolCalls();
+    const unread = createAcpUnreadToolCalls();
 
     for (let index = 0; index < MAX_UNREAD_TOOL_CALLS; index += 1) {
       unread.add({ sessionId: "session-1", toolCallId: `tool-${index}` }, []);

@@ -17,7 +17,7 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { addEventListener: () => ({ remove: () => undefined }) },
 }));
 
-import { makePermissionStatusAtom } from "./permissionStatusAtom";
+import { createPermissionStatusAtom } from "./permissionStatusAtom";
 
 function deferredReads() {
   const pending: Array<(status: string) => void> = [];
@@ -56,10 +56,16 @@ function makeRegistry() {
   return { registry, flush };
 }
 
-describe("makePermissionStatusAtom", () => {
+describe("createPermissionStatusAtom", () => {
   it("reads on mount and again each time the app returns to the foreground", async () => {
     const reads = deferredReads();
-    const atom = makePermissionStatusAtom({ label: "test", initial: "checking", read: reads.read });
+
+    const atom = createPermissionStatusAtom({
+      label: "test",
+      initial: "checking",
+      read: reads.read,
+    });
+
     const { registry, flush } = makeRegistry();
     const unmount = registry.mount(atom);
 
@@ -81,7 +87,13 @@ describe("makePermissionStatusAtom", () => {
 
   it("keeps the newest read when an older one settles last", async () => {
     const reads = deferredReads();
-    const atom = makePermissionStatusAtom({ label: "test", initial: "checking", read: reads.read });
+
+    const atom = createPermissionStatusAtom({
+      label: "test",
+      initial: "checking",
+      read: reads.read,
+    });
+
     const { registry, flush } = makeRegistry();
     const unmount = registry.mount(atom);
 
@@ -96,7 +108,13 @@ describe("makePermissionStatusAtom", () => {
 
   it("stores a request's outcome", () => {
     const reads = deferredReads();
-    const atom = makePermissionStatusAtom({ label: "test", initial: "checking", read: reads.read });
+
+    const atom = createPermissionStatusAtom({
+      label: "test",
+      initial: "checking",
+      read: reads.read,
+    });
+
     const { registry, flush } = makeRegistry();
     const unmount = registry.mount(atom);
 

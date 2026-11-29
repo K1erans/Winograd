@@ -9,7 +9,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { expect, vi } from "vite-plus/test";
 
-import { makeAsyncRotatingFileSink, RotatingFileSink, RotatingFileSinkError } from "./logging.ts";
+import { createAsyncRotatingFileSink, RotatingFileSink, RotatingFileSinkError } from "./logging.ts";
 
 vi.mock("node:fs", { spy: true });
 
@@ -74,7 +74,7 @@ const openSink = Effect.fnUntraced(function* (
     };
   }
 
-  return yield* makeAsyncRotatingFileSink({ filePath, maxBytes, maxFiles }).pipe(
+  return yield* createAsyncRotatingFileSink({ filePath, maxBytes, maxFiles }).pipe(
     Effect.provideService(FileSystem.FileSystem, {
       ...fs,
       rename: (source, target) =>

@@ -195,6 +195,10 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as WorktreeContainer from "./project/worktreeContainer.ts";
+import * as ProcessRunner from "./processRunner.ts";
+import * as ServerInternalPaths from "./auth/serverInternalPaths.ts";
+import * as WorktreesDirectory from "./worktreesDirectory.ts";
 import {
   layerWsRpc,
   resolveOpenDiscoveryForConfig,
@@ -993,6 +997,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
+  Layer.mock(ServerInternalPaths.ServerInternalPaths)({}),
+  Layer.mock(WorktreesDirectory.ManagedWorktreePaths)({}),
   FeatureFlags.layerTest(),
 );
 
@@ -1996,6 +2002,8 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
         getInstance: () => Effect.succeed({ instanceId, snapshotForCwd: scan } as never),
       }),
       Layer.effect(ProjectService.ProjectService, ProjectService.make).pipe(
+        Layer.provide(WorktreesDirectory.layer),
+        Layer.provide(WorktreeContainer.layer.pipe(Layer.provide(ProcessRunner.layer))),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ProjectionStore.ProjectionStoreV2)({

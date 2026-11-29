@@ -3,5 +3,5 @@ export {
   CursorProviderCapabilitiesV2,
   cursorSdkModelSelection,
   makeCursorAgentOptions,
-  makeCursorAdapterV2,
+  createCursorAdapterV2,
 } from "./server/adapter.ts";

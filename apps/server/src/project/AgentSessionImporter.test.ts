@@ -225,8 +225,12 @@ const makeImporter = Effect.fn(function* (
     beforeTransaction.pipe(Effect.andThen(sql.withTransaction(effect)));
 
   const importSql = new Proxy(sql, {
-    get: (target, key, receiver) =>
-      key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver),
+    get: (target, key) => {
+      if (key === "withTransaction") return withTransaction;
+
+      // SAFETY: the SQL client holds only data properties, so every other read indexes the client itself.
+      return target[key as keyof typeof target];
+    },
   });
 
   const sinkLayer = Layer.fresh(EventSink.layer).pipe(

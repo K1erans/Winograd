@@ -5,7 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeClaudeCodeModelRoutes } from "./ClaudeCodeModelRoutes.ts";
+import { createClaudeCodeModelRoutes } from "./ClaudeCodeModelRoutes.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogApiModelId,
@@ -21,7 +21,7 @@ describe("Claude Code model routes", () => {
           model: "claude-haiku-4-5",
         } satisfies ModelSelection;
 
-        const routes = yield* makeClaudeCodeModelRoutes(
+        const routes = yield* createClaudeCodeModelRoutes(
           () => Effect.succeed("same settings"),
           "/state",
         );
@@ -40,7 +40,7 @@ describe("Claude Code model routes", () => {
         );
 
         // A first check that never reaches the probe still releases waiting turns.
-        const unprobed = yield* makeClaudeCodeModelRoutes(
+        const unprobed = yield* createClaudeCodeModelRoutes(
           () => Effect.succeed("same settings"),
           "/state",
         );
@@ -52,7 +52,7 @@ describe("Claude Code model routes", () => {
         yield* unprobed.settle;
         assert.strictEqual(yield* Fiber.join(waiting), BUNDLED_CLAUDE_MODEL_CATALOG);
 
-        const stuck = yield* makeClaudeCodeModelRoutes(
+        const stuck = yield* createClaudeCodeModelRoutes(
           () => Effect.succeed("same settings"),
           "/state",
         );

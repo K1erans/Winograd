@@ -7,7 +7,7 @@ export interface TurnCommandMetadata {
   readonly createdAt: string;
 }
 
-export function makeTurnCommandMetadata(): TurnCommandMetadata {
+export function createTurnCommandMetadata(): TurnCommandMetadata {
   return {
     commandId: uuidv4(),
     messageId: uuidv4(),

@@ -24,7 +24,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { createCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 
 const assertSameCallback = (actual: string | null, expected: string | null) => {
   const left = new URL(actual!);
@@ -285,7 +285,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
     recordOwners: () => Effect.void,
   });
 
-  const auth = yield* makeCodexChatGptAuth({
+  const auth = yield* createCodexChatGptAuth({
     instanceId,
     discoveryUrl: `${origin}/discovery`,
     resource: `${origin}/v1`,
@@ -390,7 +390,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
           }),
       });
 
-      const destination = yield* makeCodexChatGptAuth({
+      const destination = yield* createCodexChatGptAuth({
         instanceId,
         discoveryUrl: `${origin}/discovery`,
         resource: `${origin}/v1`,
@@ -403,7 +403,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       return { auth: destination, bytes: destinationBytes };
     }),
     bindProfile: (expectedProfileKey: string) =>
-      makeCodexChatGptAuth({
+      createCodexChatGptAuth({
         instanceId,
         expectedProfileKey,
         discoveryUrl: `${origin}/discovery`,
@@ -412,7 +412,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
         Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
         Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
       ),
-    recreateAuth: makeCodexChatGptAuth({
+    recreateAuth: createCodexChatGptAuth({
       instanceId,
       discoveryUrl: `${origin}/discovery`,
       resource: `${origin}/v1`,
@@ -1963,7 +1963,7 @@ const makeRenewalBroker = Effect.gen(function* () {
   return yield* Effect.gen(function* () {
     const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
     yield* store.set(new TextEncoder().encode(JSON.stringify(credentials)));
-    const auth = yield* makeCodexChatGptAuth({ instanceId });
+    const auth = yield* createCodexChatGptAuth({ instanceId });
     const profileKey = yield* auth.profileKey(credentials);
     const scope = yield* Scope.make();
     yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));

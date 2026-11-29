@@ -32,7 +32,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
-import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
@@ -425,7 +425,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
-  const isServerInternalPath = yield* makeIsServerInternalPath;
+  const { isServerInternalPath } = yield* ServerInternalPaths.ServerInternalPaths;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
 
@@ -681,4 +681,4 @@ const make = Effect.gen(function* () {
   return HtmlRender.of({ prepare, publish, preview });
 });
 
-export const layer = Layer.effect(HtmlRender, make);
+export const layer = Layer.effect(HtmlRender, make).pipe(Layer.provide(ServerInternalPaths.layer));

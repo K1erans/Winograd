@@ -72,7 +72,7 @@ await Effect.runPromise(
 
     const service = yield* provider === "opencode"
       ? createOpenCodeTextGeneration(cwd)
-      : CodexTextGeneration.makeCodexTextGeneration(yield* decodeSettings({}));
+      : CodexTextGeneration.createCodexTextGeneration(yield* decodeSettings({}));
 
     const baseline = values.baseline
       ? yield* fs.readFileString(values.baseline).pipe(Effect.flatMap(decodeResults))

@@ -8,7 +8,7 @@ import {
   accumulateCodexTurnTokenUsage,
   completeCodexTurnTokenUsage,
   getCodexTurnAccumulator,
-  makeCodexTurnTokenUsageState,
+  createCodexTurnTokenUsageState,
 } from "./CodexTurnTokenUsage.ts";
 
 const breakdown = (input: number, cached: number, output: number) => ({
@@ -27,7 +27,7 @@ const update = (total: ReturnType<typeof breakdown>, last = total) => ({
 
 describe("billable native turn usage", () => {
   it("adds each Codex response once and excludes the prior resumed history", () => {
-    const state = makeCodexTurnTokenUsageState();
+    const state = createCodexTurnTokenUsageState();
     state.activeTurnId = "turn";
     const first = update(breakdown(1010, 505, 102), breakdown(10, 5, 2));
     accumulateCodexTurnTokenUsage(state, "turn", first);
@@ -49,7 +49,7 @@ describe("billable native turn usage", () => {
   });
 
   it("keeps previous responses when compaction resets Codex cumulative counters", () => {
-    const state = makeCodexTurnTokenUsageState();
+    const state = createCodexTurnTokenUsageState();
     state.activeTurnId = "turn";
     accumulateCodexTurnTokenUsage(state, "turn", update(breakdown(100, 40, 20)));
     accumulateCodexTurnTokenUsage(state, "turn", update(breakdown(20, 5, 3)));
@@ -64,7 +64,7 @@ describe("billable native turn usage", () => {
   });
 
   it("does not bill late Codex updates against the next active turn", () => {
-    const state = makeCodexTurnTokenUsageState();
+    const state = createCodexTurnTokenUsageState();
     state.activeTurnId = "next";
     accumulateCodexTurnTokenUsage(state, "previous", update(breakdown(100, 10, 20)));
     accumulateCodexTurnTokenUsage(

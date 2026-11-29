@@ -16,7 +16,7 @@ vi.mock("electron", () => ({
   nativeImage: { createFromBuffer: createFromBufferMock },
 }));
 
-import { makeRegionSnapShotPool, startRegionSnapShotProcess } from "./RegionSnapShot.ts";
+import { createRegionSnapShotPool, startRegionSnapShotProcess } from "./RegionSnapShot.ts";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -115,7 +115,7 @@ function fakePool() {
     return process.process;
   });
 
-  return { pool: makeRegionSnapShotPool("worker.cjs", start), processes, start };
+  return { pool: createRegionSnapShotPool("worker.cjs", start), processes, start };
 }
 
 it("rejects a second capture while one is in flight", async () => {

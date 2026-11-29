@@ -284,7 +284,7 @@ export function DeviceStreamView(props: {
     resetViewRef.current?.();
   };
 
-  const profile = DeviceProfiles.resolveDeviceShape({
+  const profile = DeviceProfiles.resolveDeviceBodyProfile({
     platform: props.platform,
     name: props.deviceName ?? "",
     portraitAspect: Math.min(aspect, 1 / aspect),

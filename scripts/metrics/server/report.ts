@@ -261,11 +261,21 @@ export function slope(points: ReadonlyArray<readonly [number, number]>) {
   return denominator === 0 ? 0 : numerator / denominator;
 }
 
+/** Any value inside a `Measured`: a leaf, or a list or record of further values. */
+type MeasuredNode =
+  | number
+  | string
+  | boolean
+  | null
+  | undefined
+  | ReadonlyArray<MeasuredNode>
+  | { readonly [key: string]: MeasuredNode };
+
 /** Numeric leaves by dotted path, such as `quiet.cpuPct` or `firstWord.worktree.toRequestMs.p90`. */
 export function flatten(measured: Measured): Map<string, number> {
   const values = new Map<string, number>();
 
-  const visit = (value: unknown, path: string) => {
+  const visit = (value: MeasuredNode, path: string) => {
     if (Predicate.isNumber(value)) values.set(path, value);
     else if (Predicate.isObjectOrArray(value)) {
       for (const [key, child] of Object.entries(value)) visit(child, path ? `${path}.${key}` : key);

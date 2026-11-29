@@ -1,4 +1,4 @@
-export const MOBILE_SHAPE = {
+export const MOBILE_CORNER_RADIUS = {
   group: { ios: 24, android: 28 },
   toast: 26,
   glass: 32,

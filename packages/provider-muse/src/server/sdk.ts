@@ -103,8 +103,6 @@ export function createMuseEnvironment(
   };
 }
 
-export const makeMuseEnvironment = createMuseEnvironment;
-
 export function museVerbatimPath(path: string): string {
   if (path.startsWith("\\\\?\\")) return path;
 

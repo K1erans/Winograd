@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   COMPOSER_MENTION_DRAG_TYPE,
   type ComposerMentionDropHost,
-  makeComposerMentionDragHandlers,
+  createComposerMentionDragHandlers,
 } from "./composerMentionDrag.ts";
 
 const makeDragEvent = (options?: {
@@ -52,10 +52,10 @@ const makeHost = (insertResult = true) => {
   return { host, log };
 };
 
-describe("makeComposerMentionDragHandlers", () => {
+describe("createComposerMentionDragHandlers", () => {
   it("leaves drags without the mention payload alone", () => {
     const { host, log } = makeHost();
-    const handlers = makeComposerMentionDragHandlers(host);
+    const handlers = createComposerMentionDragHandlers(host);
     const { event, calls } = makeDragEvent({ types: ["Files"] });
     handlers.onDragEnter(event);
     handlers.onDragOver(event);
@@ -66,7 +66,7 @@ describe("makeComposerMentionDragHandlers", () => {
 
   it("stops the native event too, not just the synthetic one", () => {
     const { host } = makeHost();
-    const handlers = makeComposerMentionDragHandlers(host);
+    const handlers = createComposerMentionDragHandlers(host);
     const { event, calls } = makeDragEvent();
     handlers.onDrop(event);
     expect(calls).toContain("preventDefault");
@@ -76,7 +76,7 @@ describe("makeComposerMentionDragHandlers", () => {
 
   it('answers dragover with the "move" effect the tree allows', () => {
     const { host } = makeHost();
-    const handlers = makeComposerMentionDragHandlers(host);
+    const handlers = createComposerMentionDragHandlers(host);
     const { event } = makeDragEvent();
     handlers.onDragOver(event);
     expect(event.dataTransfer.dropEffect).toBe("move");

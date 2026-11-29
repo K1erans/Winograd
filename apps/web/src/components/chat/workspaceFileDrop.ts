@@ -61,7 +61,7 @@ export function splitTransferredFiles(
   return { files, folders };
 }
 
-export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
+export function createWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
   return {
     onDragEnter(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;

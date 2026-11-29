@@ -702,7 +702,7 @@ const claudeQueryOptions = (
   agentFeedback: Contracts.AgentFeedbackMode = "off",
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
-  const input: Parameters<typeof ClaudeAdapterV2.makeClaudeQueryOptions>[0] & {
+  const input: Parameters<typeof ClaudeAdapterV2.buildClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
     readonly browserToolsAvailable?: boolean;
   } = {
@@ -716,7 +716,7 @@ const claudeQueryOptions = (
     browserToolsAvailable: browser,
   };
 
-  return ClaudeAdapterV2.makeClaudeQueryOptions(input);
+  return ClaudeAdapterV2.buildClaudeQueryOptions(input);
 };
 
 /** Text T3 appends to Claude Code's system prompt. Delegated children get the same text. */
@@ -732,7 +732,7 @@ export const t3SystemAppend = (
     return systemPrompt.append;
   }
 
-  throw new Error("makeClaudeQueryOptions no longer appends T3 text to a preset prompt.");
+  throw new Error("buildClaudeQueryOptions no longer appends T3 text to a preset prompt.");
 };
 
 /**
@@ -786,27 +786,29 @@ const t3ContextReport = (model: Model) => {
 
 const stringProperty = (description: string) => ({ type: "string", description });
 
-const NATIVE_SCHEMAS = new Map<string, Omit<ApiTool, "name">>(Object.entries({
-  WebFetch: {
-    description: "Fetches content from a URL and answers the prompt about it.",
-    input_schema: {
-      type: "object",
-      properties: {
-        url: stringProperty("The URL to fetch"),
-        prompt: stringProperty("What to extract"),
+const NATIVE_SCHEMAS = new Map<string, Omit<ApiTool, "name">>(
+  Object.entries({
+    WebFetch: {
+      description: "Fetches content from a URL and answers the prompt about it.",
+      input_schema: {
+        type: "object",
+        properties: {
+          url: stringProperty("The URL to fetch"),
+          prompt: stringProperty("What to extract"),
+        },
+        required: ["url", "prompt"],
       },
-      required: ["url", "prompt"],
     },
-  },
-  WebSearch: {
-    description: "Searches the web and returns result titles, links, and snippets.",
-    input_schema: {
-      type: "object",
-      properties: { query: stringProperty("The search query") },
-      required: ["query"],
+    WebSearch: {
+      description: "Searches the web and returns result titles, links, and snippets.",
+      input_schema: {
+        type: "object",
+        properties: { query: stringProperty("The search query") },
+        required: ["query"],
+      },
     },
-  },
-}));
+  }),
+);
 
 /** Rebuilds the parts of a captured request that every case shares. */
 export const buildBase = (
@@ -1006,9 +1008,7 @@ const buildCodexBase = (
   const nativeTools = input
     .flatMap((item) =>
       item.type === "additional_tools" && Array.isArray(item.tools)
-        ? item.tools.flatMap((ns) =>
-            isRecord(ns) && Array.isArray(ns.tools) ? ns.tools : [],
-          )
+        ? item.tools.flatMap((ns) => (isRecord(ns) && Array.isArray(ns.tools) ? ns.tools : []))
         : [],
     )
     .filter((tool): tool is ApiTool => isRecord(tool) && Predicate.isString(tool.name));
@@ -1065,35 +1065,27 @@ const codexMessages = (messages: ReadonlyArray<ApiMessage>): Array<Block> =>
   messages.flatMap((message) =>
     message.content.map((block): Block =>
       Match.value(block.type).pipe(
-        Match.when(
-          "tool_use",
-          () => ({
-            type: "custom_tool_call",
-            call_id: block.id,
-            name: "exec",
-            input: codexCall(valueText(block.name), block.input),
-          }),
-        ),
-        Match.when(
-          "tool_result",
-          () => ({
-            type: "custom_tool_call_output",
-            call_id: block.tool_use_id,
-            output: valueText(block.content),
-          }),
-        ),
-        Match.orElse(
-          () => ({
-            type: "message",
-            role: message.role,
-            content: [
-              {
-                type: message.role === "user" ? "input_text" : "output_text",
-                text: valueText(block.text),
-              },
-            ],
-          }),
-        ),
+        Match.when("tool_use", () => ({
+          type: "custom_tool_call",
+          call_id: block.id,
+          name: "exec",
+          input: codexCall(valueText(block.name), block.input),
+        })),
+        Match.when("tool_result", () => ({
+          type: "custom_tool_call_output",
+          call_id: block.tool_use_id,
+          output: valueText(block.content),
+        })),
+        Match.orElse(() => ({
+          type: "message",
+          role: message.role,
+          content: [
+            {
+              type: message.role === "user" ? "input_text" : "output_text",
+              text: valueText(block.text),
+            },
+          ],
+        })),
       ),
     ),
   );
@@ -1348,7 +1340,11 @@ const findTool = (base: Base, bare: string) =>
   (base.codex ? { name: bare } : undefined);
 
 /** Adds deferred schemas to `tools` and returns the ToolSearch result Claude Code sends. */
-const loadTools = (tools: Array<ApiTool>, id: string, found: ReadonlyArray<ApiTool>): ToolResult => {
+const loadTools = (
+  tools: Array<ApiTool>,
+  id: string,
+  found: ReadonlyArray<ApiTool>,
+): ToolResult => {
   for (const tool of found) {
     if (!hasTool(tools, tool.name)) tools.push({ ...tool, defer_loading: true });
   }
@@ -1635,11 +1631,7 @@ const selectedWorldChecks = (sample: Sample, input: SerializableRecord) => {
 };
 
 /** A believable T3 result for a tool the case does not mock. */
-export const t3Default = (
-  sample: Sample,
-  name: string,
-  input: SerializableRecord,
-) => {
+export const t3Default = (sample: Sample, name: string, input: SerializableRecord) => {
   const pr = () => pullRequest(sample.repo, input);
 
   const newThread = (request: Serializable, brief: Serializable) => {
@@ -1795,12 +1787,11 @@ export const t3Default = (
         headBranch: valueText(world?.headRefName ?? sample.testCase.setup.world?.branch),
         baseBranch: valueText(world?.baseRefName ?? "main"),
         // Only the branch's own PR is at the checkout's latest commit.
-        headSha:
-          Predicate.isString(world?.headRefOid)
-            ? world.headRefOid
-            : number === own.number
-              ? (sample.testCase.setup.world?.commits?.[0]?.sha ?? null)
-              : null,
+        headSha: Predicate.isString(world?.headRefOid)
+          ? world.headRefOid
+          : number === own.number
+            ? (sample.testCase.setup.world?.commits?.[0]?.sha ?? null)
+            : null,
         mergeability: valueText(world?.mergeability ?? "mergeable"),
         behindBy: Predicate.isNumber(world?.behindBy) ? world.behindBy : 0,
         autoMergeEnabled: false,
@@ -2462,11 +2453,7 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
 });
 
 /** Tells the shell simulator about a file request_secret saved, so it exists for later commands. */
-const savedSecretFile = (
-  sample: Sample,
-  input: SerializableRecord,
-  result: Serializable,
-) => {
+const savedSecretFile = (sample: Sample, input: SerializableRecord, result: Serializable) => {
   if (!isRecord(result)) return;
 
   if (Predicate.isString(result.file)) sample.secretFiles.push(result.file);
@@ -2571,12 +2558,11 @@ const productRefusal = (sample: Sample, name: string, input: SerializableRecord)
     const pr = worldPullRequests(sample).find((candidate) => Number(candidate.number) === number);
 
     // The same head pull_request_read reports: the world's, else the checkout's for its own PR.
-    const head =
-      Predicate.isString(pr?.headRefOid)
-        ? pr.headRefOid
-        : number === own.number
-          ? world?.commits?.[0]?.sha
-          : undefined;
+    const head = Predicate.isString(pr?.headRefOid)
+      ? pr.headRefOid
+      : number === own.number
+        ? world?.commits?.[0]?.sha
+        : undefined;
 
     if (head !== undefined && head !== input.expectedHeadSha.trim()) {
       return `The head is now ${head}, not ${input.expectedHeadSha}. Review the new commits first.`;
@@ -2934,12 +2920,11 @@ const withPage = (tool: string, input: Serializable, files: ReadonlyMap<string, 
 
   const pages = new Set(written.map(([, page]) => page));
 
-  const page =
-    Predicate.isString(input.html)
-      ? input.html
-      : pages.size === 1 && !pages.has(UNKNOWN_SCRIPT)
-        ? written[0]![1]
-        : undefined;
+  const page = Predicate.isString(input.html)
+    ? input.html
+    : pages.size === 1 && !pages.has(UNKNOWN_SCRIPT)
+      ? written[0]![1]
+      : undefined;
 
   // The grader derives `page`; a call cannot supply its own.
   return { ...input, page };

@@ -86,7 +86,7 @@ vi.mock("./modelScene.ts", async () => {
 
 import { Group, Quaternion } from "three";
 import { createPhoneViewer } from "./phoneViewer.ts";
-import { type DeviceShapeProfile } from "./shapeProfile.ts";
+import { type DeviceBodyProfile } from "./shapeProfile.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -95,7 +95,7 @@ afterEach(() => {
   models.pending.length = 0;
 });
 
-function fixture(profile?: DeviceShapeProfile) {
+function fixture(profile?: DeviceBodyProfile) {
   const pending = new Map<number, FrameRequestCallback>();
   let id = 0;
   let now = 0;

@@ -54,7 +54,7 @@ interface ComposerMentionDragHandlers {
   onDrop(event: ComposerMentionDragEvent): void;
 }
 
-export function makeComposerMentionDragHandlers(
+export function createComposerMentionDragHandlers(
   host: ComposerMentionDropHost,
 ): ComposerMentionDragHandlers {
   // Stop native propagation so the editor cannot process claimed drags.

@@ -44,7 +44,7 @@ import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import {
-  makeReplayServerConfig,
+  createReplayServerConfig,
   type OrchestratorV2ProviderReplayHarness,
 } from "../testkit/ProviderReplayHarness.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
@@ -487,7 +487,7 @@ async function waitForReplayDelay(afterMs: number, signal: AbortSignal): Promise
   }
 }
 
-type ClaudeQueryOptionsInput = Parameters<typeof ClaudeAdapterV2.makeClaudeQueryOptions>[0];
+type ClaudeQueryOptionsInput = Parameters<typeof ClaudeAdapterV2.buildClaudeQueryOptions>[0];
 
 interface ClaudeRecordingToolInput {
   readonly enableTools?: boolean | undefined;
@@ -1222,7 +1222,7 @@ function layerClaudeProviderAdapterRegistryReplay(
 ) {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
-    makeReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
+    createReplayServerConfig(transcript.scenario).pipe(Effect.orDie),
   ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
   return Layer.unwrap(
@@ -1822,7 +1822,7 @@ async function recordClaudeStreamingQuery(input: {
         }
       : undefined;
 
-  const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+  const options = ClaudeAdapterV2.buildClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
@@ -1876,7 +1876,7 @@ async function recordClaudeStreamingQuery(input: {
 
   try {
     for (const [index, prompt] of input.prompts.entries()) {
-      const message = ClaudeAdapterV2.makeClaudeUserMessage({
+      const message = ClaudeAdapterV2.buildClaudeUserMessage({
         text: prompt,
         uuid: await Effect.runPromise(
           SecureRandom.SecureRandom.pipe(
@@ -1959,7 +1959,7 @@ async function recordClaudeActiveSteeringQuery(input: {
   const offerPrompt = (index: number, priority?: SDKUserMessage["priority"]) => {
     const text = input.prompts[index]!;
 
-    const message = ClaudeAdapterV2.makeClaudeUserMessage(
+    const message = ClaudeAdapterV2.buildClaudeUserMessage(
       priority === undefined ? { text } : { text, priority },
     );
 
@@ -2009,7 +2009,7 @@ async function recordClaudeActiveSteeringQuery(input: {
         }
       : undefined;
 
-  const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+  const options = ClaudeAdapterV2.buildClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
@@ -2082,7 +2082,7 @@ async function recordClaudeRestartingQueries(input: {
   for (const [index, prompt] of input.prompts.entries()) {
     const promptQueue = new RecordingPromptQueue();
 
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: input.modelSelection,
       nativeThreadId: input.sessionId,
       resume: index > 0,
@@ -2095,7 +2095,7 @@ async function recordClaudeRestartingQueries(input: {
       label: `query.open:${index + 1}`,
       frame: makeClaudeQueryOpenFrame({ options }),
     });
-    const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
+    const message = ClaudeAdapterV2.buildClaudeUserMessage({ text: prompt });
     input.entries.push({
       type: "expect_outbound",
       label: `prompt.offer:${index + 1}`,
@@ -2172,7 +2172,7 @@ async function recordClaudeResumeAtCursorQuery(input: {
 
   const sourcePromptQueue = new RecordingPromptQueue();
 
-  const sourceOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
+  const sourceOptions = ClaudeAdapterV2.buildClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
@@ -2197,7 +2197,7 @@ async function recordClaudeResumeAtCursorQuery(input: {
     const sourceCursors: Array<SDKAssistantMessage["uuid"]> = [];
 
     for (const [index, prompt] of input.prompts.slice(0, 2).entries()) {
-      const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
+      const message = ClaudeAdapterV2.buildClaudeUserMessage({ text: prompt });
       input.entries.push({
         type: "expect_outbound",
         label: `prompt.offer:${index + 1}`,
@@ -2238,7 +2238,7 @@ async function recordClaudeResumeAtCursorQuery(input: {
     const resumedPromptQueue = new RecordingPromptQueue();
 
     const resumedOptions = {
-      ...ClaudeAdapterV2.makeClaudeQueryOptions({
+      ...ClaudeAdapterV2.buildClaudeQueryOptions({
         modelSelection: input.modelSelection,
         nativeThreadId: input.sessionId,
         resume: true,
@@ -2253,7 +2253,7 @@ async function recordClaudeResumeAtCursorQuery(input: {
       label: "query.open:resume_at_cursor",
       frame: makeClaudeQueryOpenFrame({ options: resumedOptions }),
     });
-    const resumedMessage = ClaudeAdapterV2.makeClaudeUserMessage({ text: input.prompts[2]! });
+    const resumedMessage = ClaudeAdapterV2.buildClaudeUserMessage({ text: input.prompts[2]! });
     input.entries.push({
       type: "expect_outbound",
       label: "prompt.offer:3",
@@ -2351,7 +2351,7 @@ async function recordClaudeForkSessionQuery(input: {
 
   const sourcePromptQueue = new RecordingPromptQueue();
 
-  const sourceOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
+  const sourceOptions = ClaudeAdapterV2.buildClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: false,
@@ -2376,7 +2376,7 @@ async function recordClaudeForkSessionQuery(input: {
     const sourceCursors: Array<SDKAssistantMessage["uuid"]> = [];
 
     for (const [index, prompt] of input.prompts.slice(0, sourcePromptCount).entries()) {
-      const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
+      const message = ClaudeAdapterV2.buildClaudeUserMessage({ text: prompt });
       input.entries.push({
         type: "expect_outbound",
         label: `prompt.offer:${index + 1}`,
@@ -2455,7 +2455,7 @@ async function recordClaudeForkSessionQuery(input: {
 
       const targetPromptQueue = new RecordingPromptQueue();
 
-      const targetOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
+      const targetOptions = ClaudeAdapterV2.buildClaudeQueryOptions({
         modelSelection: input.modelSelection,
         nativeThreadId: forked.sessionId,
         resume: true,
@@ -2478,7 +2478,7 @@ async function recordClaudeForkSessionQuery(input: {
 
       for (const prompt of forkPrompts) {
         promptOrdinal += 1;
-        const targetMessage = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
+        const targetMessage = ClaudeAdapterV2.buildClaudeUserMessage({ text: prompt });
         input.entries.push({
           type: "expect_outbound",
           label: `prompt.offer:${promptOrdinal}`,
@@ -2511,7 +2511,7 @@ async function recordClaudeForkSessionQuery(input: {
     if (sourceContinuationPromptCount > 0) {
       const continuationPromptQueue = new RecordingPromptQueue();
 
-      const continuationOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
+      const continuationOptions = ClaudeAdapterV2.buildClaudeQueryOptions({
         modelSelection: input.modelSelection,
         nativeThreadId: input.sessionId,
         resume: true,
@@ -2534,7 +2534,7 @@ async function recordClaudeForkSessionQuery(input: {
 
       for (const prompt of input.prompts.slice(forkPromptEnd)) {
         promptOrdinal += 1;
-        const continuationMessage = ClaudeAdapterV2.makeClaudeUserMessage({ text: prompt });
+        const continuationMessage = ClaudeAdapterV2.buildClaudeUserMessage({ text: prompt });
         input.entries.push({
           type: "expect_outbound",
           label: `prompt.offer:${promptOrdinal}`,
@@ -2599,7 +2599,7 @@ async function recordInterruptedClaudeQuery(input: {
 }): Promise<void> {
   const promptQueue = new RecordingPromptQueue();
 
-  const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+  const options = ClaudeAdapterV2.buildClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: input.resume,
@@ -2619,7 +2619,7 @@ async function recordInterruptedClaudeQuery(input: {
   });
 
   const iterator = runtime[Symbol.asyncIterator]();
-  const message = ClaudeAdapterV2.makeClaudeUserMessage({ text: input.prompt });
+  const message = ClaudeAdapterV2.buildClaudeUserMessage({ text: input.prompt });
   input.entries.push({
     type: "expect_outbound",
     label: input.promptOfferLabel,
@@ -2777,7 +2777,7 @@ async function recordClaudeInterruptRestartQuery(input: {
 
   const secondPromptQueue = new RecordingPromptQueue();
 
-  const secondOptions = ClaudeAdapterV2.makeClaudeQueryOptions({
+  const secondOptions = ClaudeAdapterV2.buildClaudeQueryOptions({
     modelSelection: input.modelSelection,
     nativeThreadId: input.sessionId,
     resume: true,
@@ -2790,7 +2790,7 @@ async function recordClaudeInterruptRestartQuery(input: {
     label: "query.open:2",
     frame: makeClaudeQueryOpenFrame({ options: secondOptions }),
   });
-  const secondMessage = ClaudeAdapterV2.makeClaudeUserMessage({ text: input.prompts[1]! });
+  const secondMessage = ClaudeAdapterV2.buildClaudeUserMessage({ text: input.prompts[1]! });
   input.entries.push({
     type: "expect_outbound",
     label: "prompt.offer:2",

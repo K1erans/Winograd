@@ -483,7 +483,7 @@ export function toolOutputImages(value: unknown): ReadonlyArray<ToolOutputImage>
 export function mcpToolResultOutput(result: {
   readonly content?: unknown;
   readonly structuredContent?: unknown;
-}): unknown {
+}) {
   const structuredContent =
     (Array.isArray(result.structuredContent) || Predicate.isObject(result.structuredContent)) &&
     Object.keys(result.structuredContent).length === 0
@@ -497,7 +497,7 @@ export function mcpToolResultOutput(result: {
   return structuredContent ?? result.content;
 }
 
-export function omitToolOutputImageData(value: unknown): unknown {
+export function omitToolOutputImageData(value: unknown) {
   const omit = (block: unknown) => {
     const image = readToolOutputImage(block);
 

@@ -24,7 +24,7 @@ import {
 } from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
-  makeMuseEnvironment,
+  createMuseEnvironment,
   museLaunch,
   museServeArgs,
   museWorkspaceRoot,
@@ -151,7 +151,7 @@ function makeRecordingCreateHost(
 
     const child = NodeChildProcess.spawn(museStart.command, [...museStart.args, ...args], {
       cwd: options.cwd,
-      env: options.environment ?? makeMuseEnvironment(),
+      env: options.environment ?? createMuseEnvironment(),
       stdio: ["pipe", "pipe", "inherit"],
     });
 
@@ -284,7 +284,7 @@ const record = Effect.gen(function* () {
           museReplayLayer({
             scenario: fixture.name,
             createHost: makeRecordingCreateHost(entries, commandIds),
-            environment: makeMuseEnvironment(),
+            environment: createMuseEnvironment(),
           }),
       },
       continuationOptions,

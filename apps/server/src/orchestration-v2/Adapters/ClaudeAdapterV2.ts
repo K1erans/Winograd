@@ -2863,7 +2863,7 @@ const subagentDeviceInstructions: HookCallback = () =>
     },
   });
 
-export function makeClaudeQueryOptions(input: {
+export function buildClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
@@ -3121,7 +3121,7 @@ export function makeClaudeQueryOptions(input: {
 
 /**
  * Checks the append launch arguments the way the Claude CLI would and reads the
- * file (leading ~ expanded) relative to the thread's cwd. makeClaudeQueryOptions
+ * file (leading ~ expanded) relative to the thread's cwd. buildClaudeQueryOptions
  * folds these flags out of extraArgs, so a value the CLI would have rejected has
  * to be rejected here or it silently disappears.
  */
@@ -3173,7 +3173,7 @@ const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
  * Reads the --settings launch argument: a value starting with a brace is inline
  * JSON, anything else is a file path that expands a leading ~ and is otherwise
  * relative to the thread's cwd (the project or its worktree).
- * makeClaudeQueryOptions merges the result beneath T3's own settings.
+ * buildClaudeQueryOptions merges the result beneath T3's own settings.
  */
 export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunchArgSettings")(
   function* (input: {
@@ -3671,7 +3671,7 @@ function isSupportedClaudeImageMimeType(
   return supportedClaudeImageMimeTypes.has(mimeType);
 }
 
-export function makeClaudeUserMessage(input: {
+export function buildClaudeUserMessage(input: {
   readonly text: string;
   readonly priority?: SDKUserMessage["priority"] | undefined;
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget> | undefined;
@@ -3956,7 +3956,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly skillMentionsFrom?: number | undefined;
 }) {
   if (input.attachments.length === 0) {
-    const message = makeClaudeUserMessage({
+    const message = buildClaudeUserMessage({
       text: input.text,
       skills: input.skills,
       skillMentionsFrom: input.skillMentionsFrom,
@@ -11227,7 +11227,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
         });
 
-        const reasoningDeltas = yield* ProviderTextDeltaCoalescer.makeProviderTextDeltaCoalescer({
+        const reasoningDeltas = yield* ProviderTextDeltaCoalescer.createProviderTextDeltaCoalescer({
           flushIntervalMs: 50,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
@@ -11321,7 +11321,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
-        const assistantDeltas = yield* ProviderTextDeltaCoalescer.makeProviderTextDeltaCoalescer({
+        const assistantDeltas = yield* ProviderTextDeltaCoalescer.createProviderTextDeltaCoalescer({
           flushIntervalMs: 50,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
@@ -16110,7 +16110,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
 
-          const queryOptions = makeClaudeQueryOptions({
+          const queryOptions = buildClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -18296,7 +18296,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       hostEnvironment,
     );
 
-    const claudeEnvironment = yield* ClaudeHome.makeClaudeEnvironment(config, baseEnvironment);
+    const claudeEnvironment = yield* ClaudeHome.buildClaudeEnvironment(config, baseEnvironment);
     const path = yield* Path.Path;
     const random = yield* SecureRandom.SecureRandom;
 

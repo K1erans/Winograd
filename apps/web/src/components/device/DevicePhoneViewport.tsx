@@ -5,7 +5,7 @@ import type {
   DeviceAccessorySource,
   DeviceModelSource,
 } from "@t3tools/client-runtime/device/model";
-import type { DeviceShapeProfile } from "@t3tools/client-runtime/device/shape-profile";
+import type { DeviceBodyProfile } from "@t3tools/client-runtime/device/shape-profile";
 import type { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";
 import type { DeviceScreenSize, DeviceStreamClient } from "@t3tools/client-runtime/device/stream";
 import { mountDeviceViewer } from "./mountDeviceViewer";
@@ -13,7 +13,7 @@ import { mountDeviceViewer } from "./mountDeviceViewer";
 const loadPhoneViewer = () => import("@t3tools/client-runtime/device/phone-viewer");
 
 export function DevicePhoneViewport(props: {
-  readonly profile: DeviceShapeProfile;
+  readonly profile: DeviceBodyProfile;
   readonly model: DeviceModelSource | null;
   readonly accessory: DeviceAccessorySource | null;
   readonly source: HTMLCanvasElement;

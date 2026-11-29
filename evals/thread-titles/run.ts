@@ -73,7 +73,7 @@ await Effect.runPromise(
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-title-evaluation-" });
 
-    const generation = yield* CodexTextGeneration.makeCodexTextGeneration(
+    const generation = yield* CodexTextGeneration.createCodexTextGeneration(
       yield* decodeSettings({}),
     );
 

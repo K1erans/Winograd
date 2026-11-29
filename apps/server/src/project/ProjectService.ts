@@ -42,10 +42,10 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import * as WorktreesDirectory from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
-import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import * as WorktreeContainer from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
@@ -205,11 +205,8 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
-
-  const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
-    Effect.provide(ProcessRunner.layer),
-  );
+  const { isManagedWorktreePath } = yield* WorktreesDirectory.ManagedWorktreePaths;
+  const { isWorktreeContainer } = yield* WorktreeContainer.WorktreeContainer;
 
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
@@ -1050,4 +1047,6 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(ProjectService, make).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(WorktreesDirectory.layer),
+  Layer.provide(WorktreeContainer.layer.pipe(Layer.provide(ProcessRunner.layer))),
 );

@@ -44,7 +44,7 @@ function codexTokenUsageBreakdown(
       };
 }
 
-export function makeCodexTurnTokenUsageState(): CodexTurnTokenUsageState {
+export function createCodexTurnTokenUsageState(): CodexTurnTokenUsageState {
   return {
     baseline: undefined,
     activeTurnId: undefined,

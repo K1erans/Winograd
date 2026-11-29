@@ -193,7 +193,7 @@ function mergeEnvironments(
   return Object.fromEntries(variables.values());
 }
 
-export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(function* (
+export const createAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(function* (
   options: AcpClientTerminalsOptions,
 ): Effect.fn.Return<AcpClientTerminals, never, ChildProcessSpawner.ChildProcessSpawner> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

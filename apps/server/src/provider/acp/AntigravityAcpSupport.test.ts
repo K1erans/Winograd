@@ -45,17 +45,18 @@ function makeModelRuntime(
     selections.push(model);
   });
 
-  const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
+  const setConfigOption = (
     configId: string,
     value: string | boolean,
     options?: { readonly allowUnlistedValue?: boolean },
-  ) {
-    selections.push(
-      `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
-    );
+  ) =>
+    Effect.sync(() => {
+      selections.push(
+        `${configId}=${String(value)}${options?.allowUnlistedValue === true ? " (unlisted)" : ""}`,
+      );
 
-    return { configOptions };
-  });
+      return { configOptions };
+    });
 
   return {
     runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },

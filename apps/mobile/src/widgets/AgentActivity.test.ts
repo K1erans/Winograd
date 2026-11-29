@@ -40,7 +40,7 @@ import AgentActivity, {
 } from "./AgentActivity";
 
 // SAFETY: the expo-widgets mock above makes createLiveActivity return the layout function itself.
-const render = AgentActivity as unknown as LiveActivityComponent<AgentActivityProps>;
+const render: LiveActivityComponent<AgentActivityProps> = AgentActivity as never;
 
 function row(overrides: Partial<AgentActivityRowProps>): AgentActivityRowProps {
   return {

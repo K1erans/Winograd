@@ -258,6 +258,25 @@ export function isRetryableManagedEndpointRuntimeStatus(status: unknown): boolea
   return status.failure === "not-installed" || status.failure === "spawn-failed";
 }
 
+interface TunnelIdentity {
+  tunnelId?: string;
+  tunnelName?: string;
+}
+
+function tunnelIdentity(config: RelayManagedEndpointRuntimeConfig): TunnelIdentity {
+  const identity: TunnelIdentity = {};
+
+  if (config.tunnelId) {
+    identity.tunnelId = config.tunnelId;
+  }
+
+  if (config.tunnelName) {
+    identity.tunnelName = config.tunnelName;
+  }
+
+  return identity;
+}
+
 function runtimeConfigKey(config: RelayManagedEndpointRuntimeConfig): string {
   return JSON.stringify({
     providerKind: config.providerKind,
@@ -895,8 +914,7 @@ export const make = Effect.gen(function* () {
           status: "running",
           providerKind: "cloudflare_tunnel",
           pid: Number(active.child.pid),
-          ...(active.config.tunnelId ? { tunnelId: active.config.tunnelId } : {}),
-          ...(active.config.tunnelName ? { tunnelName: active.config.tunnelName } : {}),
+          ...tunnelIdentity(active.config),
         } satisfies CloudManagedEndpointRuntimeStatus;
       }
     }
@@ -919,8 +937,7 @@ export const make = Effect.gen(function* () {
           executable.status === "unsupported"
             ? `Relay client is unsupported on ${executable.platform}-${executable.arch}.`
             : "The relay client is not installed.",
-        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+        ...tunnelIdentity(config),
       } satisfies CloudManagedEndpointRuntimeStatus;
     }
 
@@ -986,8 +1003,7 @@ export const make = Effect.gen(function* () {
               providerKind: "cloudflare_tunnel",
               failure: "spawn-failed",
               reason: String(cause),
-              ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-              ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+              ...tunnelIdentity(config),
             } satisfies CloudManagedEndpointRuntimeStatus),
           ),
         ),
@@ -1027,8 +1043,7 @@ export const make = Effect.gen(function* () {
         status: "running",
         providerKind: "cloudflare_tunnel",
         pid: Number(child.pid),
-        ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-        ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+        ...tunnelIdentity(config),
       } satisfies CloudManagedEndpointRuntimeStatus;
     }
 
@@ -1037,8 +1052,7 @@ export const make = Effect.gen(function* () {
       providerKind: "cloudflare_tunnel",
       failure: "spawn-failed",
       reason: "Relay client did not start.",
-      ...(config.tunnelId ? { tunnelId: config.tunnelId } : {}),
-      ...(config.tunnelName ? { tunnelName: config.tunnelName } : {}),
+      ...tunnelIdentity(config),
     } satisfies CloudManagedEndpointRuntimeStatus;
   });
 

@@ -15,21 +15,16 @@ interface ReadinessCauseSummary {
   cause?: unknown;
 }
 
-function describeReadinessCause(cause: unknown): unknown {
+function describeReadinessCause(cause: unknown) {
   if (cause instanceof Error) {
     const tag = Predicate.hasProperty(cause, "_tag") ? cause._tag : undefined;
     const nested = cause.cause;
+    const identity = Predicate.isString(tag) ? { _tag: tag } : { name: cause.name };
 
-    return nested === undefined
-      ? {
-          ...(Predicate.isString(tag) ? { _tag: tag } : { name: cause.name }),
-          message: cause.message,
-        }
-      : {
-          ...(Predicate.isString(tag) ? { _tag: tag } : { name: cause.name }),
-          message: cause.message,
-          cause: describeReadinessCause(nested),
-        };
+    if (nested === undefined) return { ...identity, message: cause.message };
+    const described: unknown = describeReadinessCause(nested);
+
+    return { ...identity, message: cause.message, cause: described };
   }
 
   if (!Predicate.isObjectOrArray(cause)) {

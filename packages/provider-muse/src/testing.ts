@@ -1,5 +1,5 @@
 export {
-  makeMuseEnvironment,
+  createMuseEnvironment,
   museInitializeParams,
   museLaunch,
   museServeArgs,

@@ -65,7 +65,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
-import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
+import { createRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
   type CliDesiredLinkMode,
@@ -1516,7 +1516,7 @@ const make = Effect.gen(function* () {
       }
 
       const environmentId = yield* environment.getEnvironmentId;
-      const client = yield* makeRelayEnvironmentClient(connection);
+      const client = yield* createRelayEnvironmentClient(connection);
       yield* client.server
         .updateLinkPreferences({
           params: { environmentId },
@@ -1599,7 +1599,7 @@ const make = Effect.gen(function* () {
           }
 
           const environmentId = yield* environment.getEnvironmentId;
-          const client = yield* makeRelayEnvironmentClient(connection);
+          const client = yield* createRelayEnvironmentClient(connection);
 
           return yield* client.server
             .updateLiveActivityPreference({

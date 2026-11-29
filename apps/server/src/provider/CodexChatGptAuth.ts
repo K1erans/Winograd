@@ -126,7 +126,7 @@ const decodeTokens = Schema.decodeUnknownSync(TokenResponse);
 const decodeDiscoveryEffect = Schema.decodeUnknownEffect(Discovery);
 const decodeOAuthError = Schema.decodeUnknownSync(OAuthError);
 
-export const makeCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* (options: {
+export const createCodexChatGptAuth = Effect.fn("makeCodexChatGptAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly discoveryUrl?: string;
   readonly resource?: string;

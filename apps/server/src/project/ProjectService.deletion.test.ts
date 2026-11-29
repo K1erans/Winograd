@@ -35,8 +35,16 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as WorktreeContainer from "./worktreeContainer.ts";
+import * as WorktreesDirectory from "../worktreesDirectory.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import { Predicate } from "effect";
+
+const layerWorktreeChecks = Layer.merge(
+  WorktreesDirectory.layer,
+  WorktreeContainer.layer.pipe(Layer.provide(ProcessRunner.layer)),
+);
 
 const layerEventPersistence = EventSink.layer.pipe(
   Layer.provideMerge(
@@ -174,6 +182,7 @@ it.effect("retries a partial project deletion without repeating child events or 
       });
 
       const service = yield* ProjectService.make.pipe(
+        Effect.provide(layerWorktreeChecks),
         Effect.provideService(EventSink.EventSinkV2, failingEventSink),
       );
 
@@ -344,7 +353,7 @@ it.effect(
         const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
         const maintenance = yield* ProjectionReplay.ProjectionReplay;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const service = yield* ProjectService.make;
+        const service = yield* ProjectService.make.pipe(Effect.provide(layerWorktreeChecks));
         assert.deepEqual(yield* importer.reconcileShells, {
           importedThreadCount: 1,
           importedMessageCount: 2,
@@ -427,7 +436,7 @@ it.effect("rejects a child deletion command ID already accepted for an unrelated
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const service = yield* ProjectService.make;
+      const service = yield* ProjectService.make.pipe(Effect.provide(layerWorktreeChecks));
       yield* eventSink.write({ events: [nativeThreadCreated(projectId, threadId)] });
 
       const accepted = yield* eventSink.commitCommand({
@@ -496,7 +505,7 @@ it.effect("deletes a project without force once its imported threads were delete
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const service = yield* ProjectService.make;
+      const service = yield* ProjectService.make.pipe(Effect.provide(layerWorktreeChecks));
       yield* importer.reconcileShells;
 
       const early = yield* service
@@ -569,7 +578,7 @@ it.effect.each([
       yield* seedProject(projectId);
 
       yield* Effect.gen(function* () {
-        const service = yield* ProjectService.make;
+        const service = yield* ProjectService.make.pipe(Effect.provide(layerWorktreeChecks));
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         yield* serverSettings.updateSettings({
           projectSettingsOverrides: {

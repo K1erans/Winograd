@@ -400,7 +400,7 @@ export interface AcpClientPolicyGrants {
 }
 
 /** ACP cannot link commands to terminals; approved execute requests grant execution for the turn or accepted session. */
-export function makeAcpClientPolicyGrants(): AcpClientPolicyGrants {
+export function createAcpClientPolicyGrants(): AcpClientPolicyGrants {
   let sessionExecute = false;
   let turnExecute: string | null = null;
 

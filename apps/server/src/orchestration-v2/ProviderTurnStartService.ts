@@ -50,10 +50,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  makeRestoreMissingWorktree,
-  ThreadWorktreeRestore,
-} from "../workspace/restoreMissingWorktree.ts";
+import * as RestoreMissingWorktree from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -437,7 +434,7 @@ export const layer: Layer.Layer<
   | RuntimePolicy.RuntimePolicyV2
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
-  | ThreadWorktreeRestore
+  | RestoreMissingWorktree.ThreadWorktreeRestore
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -454,8 +451,8 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-    const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
-    const worktreeRestore = yield* ThreadWorktreeRestore;
+    const missingWorktrees = yield* RestoreMissingWorktree.RestoreMissingWorktree;
+    const worktreeRestore = yield* RestoreMissingWorktree.ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
@@ -1036,7 +1033,7 @@ export const layer: Layer.Layer<
         }
       }
 
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const recreateResult = yield* Effect.result(missingWorktrees.restore(projection.thread));
 
       if (Predicate.isTagged(recreateResult, "Failure")) {
         if (input.willRetry === true) return yield* recreateResult.failure;
@@ -3281,4 +3278,4 @@ export const layer: Layer.Layer<
       ),
     });
   }),
-);
+).pipe(Layer.provide(RestoreMissingWorktree.layer));

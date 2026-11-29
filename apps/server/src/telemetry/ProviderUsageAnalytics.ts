@@ -73,7 +73,7 @@ export interface RunSettledReport {
   readonly childrenRunning: boolean;
 }
 
-type Properties = Readonly<Record<string, unknown>>;
+type Properties = AnalyticsService.AnalyticsProperties;
 
 /** Maps a driver's native model id to the name analytics reports. */
 export type ModelLabeler = (driver: string, model: string) => string;

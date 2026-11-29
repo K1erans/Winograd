@@ -335,7 +335,7 @@ export class RotatingFileSink {
   }
 }
 
-export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
+export const createAsyncRotatingFileSink = Effect.fnUntraced(function* (
   options: Omit<RotatingFileSinkOptions, "throwOnError">,
 ) {
   const fs = yield* FileSystem.FileSystem;

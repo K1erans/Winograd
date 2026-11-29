@@ -2,9 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { EnvironmentId } from "@t3tools/contracts";
+import type { SQLiteDatabase } from "expo-sqlite";
 import { vi } from "vite-plus/test";
 
 const openDatabaseAsync = vi.hoisted(() => vi.fn());
+
+type ExclusiveTransaction = Parameters<
+  Parameters<SQLiteDatabase["withExclusiveTransactionAsync"]>[0]
+>[0];
 
 vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
 
@@ -29,8 +34,11 @@ describe("offline pull request cache", () => {
         sqlite.prepare(sql).get(...args),
       getAllAsync: async (sql: string, ...args: Array<string | number>) =>
         sqlite.prepare(sql).all(...args),
-      withExclusiveTransactionAsync: async (run: (transaction: unknown) => Promise<void>) => {
-        await run(database);
+      withExclusiveTransactionAsync: async (
+        run: (transaction: ExclusiveTransaction) => Promise<void>,
+      ) => {
+        // SAFETY: the store runs only the fake's query methods on the transaction connection.
+        await run(database as never);
       },
       closeAsync: async () => {
         sqlite.close();

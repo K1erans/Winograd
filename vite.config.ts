@@ -422,12 +422,155 @@ export default defineConfig({
         },
       },
       {
+        // These files inspect values whose type is unknown at the boundary: provider tool payloads,
+        // replay frames, persisted settings and policy trees, RPC and IPC/postMessage payloads,
+        // thrown error causes, and span attributes, so `unknown` and string-keyed records are honest.
+        files: [
+          "apps/desktop/src/app/DesktopApp.ts",
+          "apps/desktop/src/app/DesktopAppActivation.ts",
+          "apps/desktop/src/app/DesktopEnvironment.ts",
+          "apps/desktop/src/app/DesktopObservability.ts",
+          "apps/desktop/src/app/stdioErrors.ts",
+          "apps/desktop/src/backend/DesktopBackendRecovery.ts",
+          "apps/desktop/src/linuxSecretStorage.ts",
+          "apps/desktop/src/permissions/MacPermissionHelper.ts",
+          "apps/desktop/src/preload.ts",
+          "apps/desktop/src/preview-pip-preload.ts",
+          "apps/desktop/src/settings/DesktopAppSettings.ts",
+          "apps/desktop/src/updates/DesktopUpdates.ts",
+          "apps/desktop/src/updates/releaseNotes.ts",
+          "apps/desktop/src/updates/updatesTestHarness.ts",
+          "apps/desktop/src/wsl/wslPathParsing.ts",
+          "apps/mobile/src/state/use-composer-drafts.ts",
+          "apps/server/src/auth/RpcAuthorization.ts",
+          "apps/server/src/cloud/ManagedEndpointRuntime.ts",
+          "apps/server/src/mcp/AcpMcpStdioBridge.ts",
+          "apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts",
+          "apps/server/src/orchestration-v2/Adapters/CursorAdapterV2.testkit.ts",
+          "apps/server/src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts",
+          "apps/server/src/orchestration-v2/Adapters/claudeWorkflowProgress.ts",
+          "apps/server/src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts",
+          "apps/server/src/orchestration-v2/OpenCode2OrchestratorV2.integration.test.ts",
+          "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
+          "apps/server/src/orchestration-v2/unknownField.ts",
+          "apps/server/src/policy/managedProviders.ts",
+          "apps/server/src/policy/managedSettings.ts",
+          "apps/server/src/policy/policyTemplates.ts",
+          "apps/server/src/provider/CodexManagedErrors.ts",
+          "apps/server/src/serverSettings.ts",
+          "apps/server/src/settingsSecrets.ts",
+          "apps/server/src/sourceControl/sourceControlHostSecrets.ts",
+          "apps/server/src/telemetry/FeatureUsage.ts",
+          "apps/server/src/telemetry/ProviderDimensions.ts",
+          "apps/server/src/textGeneration/ClaudeTextGeneration.ts",
+          "apps/server/src/usage/usageScanCache.ts",
+          "apps/server/src/vcs/VcsStatusBroadcaster.ts",
+          "apps/server/src/workflows/Workflows.ts",
+          "apps/server/src/workflows/stepServices.ts",
+          "apps/server/src/workflows/workflow.ts",
+          "apps/web/src/browser/browserRecording.ts",
+          "apps/web/src/components/workflows/workflowPane.logic.ts",
+          "packages/client-runtime/src/mcpApps/host.ts",
+          "packages/client-runtime/src/preview/serverBrowserStream.ts",
+          "packages/client-runtime/src/state/issueTrackers.ts",
+          "packages/client-runtime/src/state/runtime.ts",
+          "packages/client-runtime/src/state/server.ts",
+          "packages/client-runtime/src/state/serverConfigProjection.ts",
+          "packages/client-runtime/src/state/shellPullRequests.ts",
+          "packages/client-runtime/src/t3ToolSummary.ts",
+          "packages/client-runtime/src/work-log/embeddedScripts.ts",
+          "packages/client-runtime/src/work-log/itemDetail.ts",
+          "packages/client-runtime/src/work-log/presentation.ts",
+          "packages/client-runtime/src/work-log/toolPresentation.ts",
+          "packages/client-runtime/src/work-log/userInput.ts",
+          "packages/provider-acp/src/server/adapter.ts",
+          "packages/provider-acp/src/server/runtimeModel.ts",
+          "packages/shared/src/htmlRender.ts",
+          "packages/shared/src/httpReadiness.ts",
+          "packages/shared/src/mcpApp.ts",
+          "packages/shared/src/model.ts",
+          "packages/shared/src/nodeSqliteClient.ts",
+          "packages/shared/src/observability.ts",
+          "packages/shared/src/t3McpToolPresentation.ts",
+          "packages/shared/src/toolActivity.ts",
+          "packages/shared/src/toolActivityCopy.ts",
+          "packages/shared/src/toolOutput.ts",
+        ],
+        rules: {
+          "anti-slop/no-unknown-parameters": "off",
+          "anti-slop/no-unknown-returns": "off",
+          "anti-slop/no-unsafe-dictionary-type": "off",
+        },
+      },
+      {
         files: [
           "**/*.{test,spec,testkit}.{ts,tsx}",
           "**/{test,tests,testkit,testing,fixtures,integration}/**",
           "packages/provider-testing/**",
         ],
         rules: { "t3code/prefer-effect-fn": "off" },
+      },
+      {
+        // Effect's `PlatformError.systemError` takes `_tag` as an argument, and `toMatchObject`
+        // matchers and wire-format fixtures describe tagged values rather than construct them.
+        // observability.ts builds Effect's `Tracer.SpanStatus`, a plain union with no constructor.
+        files: [
+          "**/*.{test,spec}.{ts,tsx}",
+          "apps/desktop/src/updates/updatesTestHarness.ts",
+          "packages/shared/src/observability.ts",
+        ],
+        rules: { "anti-slop-effect/no-manual-tagged-construction": "off" },
+      },
+      {
+        // Generated lookup tables are indexed by runtime strings (language ids, provider drivers,
+        // forge kinds); the open dictionary type is the contract their readers index with.
+        files: ["apps/mobile/src/lib/*.generated.ts"],
+        rules: { "anti-slop/no-known-value-widening": "off" },
+      },
+      {
+        // Names fixed by external APIs: the SF Symbol id "gearshape", Jetpack Compose's `Shape`
+        // export and the `shape` prop on its `Surface`.
+        files: [
+          "apps/mobile/src/components/ui/AppSymbol.android.tsx",
+          "apps/mobile/src/features/threads/CustomSnoozeSheet.android.tsx",
+        ],
+        rules: { "anti-slop/no-shape-in-symbol-names": "off" },
+      },
+      {
+        // Provider instance config is `Schema.Unknown` in contracts; each driver decodes its own
+        // keys and the form passes keys it does not own through untouched.
+        files: ["apps/web/src/components/settings/ProviderSettingsForm.tsx"],
+        rules: { "anti-slop/no-unsafe-dictionary-type": "off" },
+      },
+      {
+        // unified plugins (attachers) are always invoked as `plugin.call(processor, ...)`; the
+        // processor is only reachable through `this`.
+        files: [
+          "packages/shared/src/markdownLeadingWhitespace.ts",
+          "packages/shared/src/markdownOrderedListNumbers.ts",
+          "packages/shared/src/markdownWindowsPaths.ts",
+          "packages/shared/src/markdownPipeline.ts",
+        ],
+        rules: { "oxc/no-this-in-exported-function": "off" },
+      },
+      {
+        // These diagnostics label an unknown value with its JS type name for logs and telemetry
+        // rather than narrowing input.
+        files: [
+          "apps/server/src/vcs/VcsStatusBroadcaster.ts",
+          "packages/shared/src/observability.ts",
+        ],
+        rules: { "anti-slop/no-runtime-typeof": "off" },
+      },
+      {
+        // Partial projection fakes stand in for service reads; completing them would change which
+        // fields recovery and dedupe code sees, and so the paths these tests exercise.
+        files: [
+          "apps/server/src/orchestration-v2/EffectWorker.test.ts",
+          "apps/server/src/orchestration-v2/FoundationPersistence.test.ts",
+          "packages/shared/src/orchestrationV2DedupedBodies.test.ts",
+        ],
+        rules: { "anti-slop/no-chained-type-assertions": "off" },
       },
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],

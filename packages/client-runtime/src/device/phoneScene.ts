@@ -19,7 +19,7 @@ import {
 } from "three";
 import * as Three from "three";
 import type { DeviceScreenSize } from "./stream.ts";
-import { IOS_PHONE_PROFILE, type DeviceShapeProfile } from "./shapeProfile.ts";
+import { IOS_PHONE_PROFILE, type DeviceBodyProfile } from "./shapeProfile.ts";
 import { Match } from "effect";
 
 const SCREEN_HEIGHT = 2.2;
@@ -69,7 +69,7 @@ export function phoneDisplayLayout(
 export function createPhoneScene(
   texture: Texture,
   layout: ReturnType<typeof phoneDisplayLayout>,
-  profile: DeviceShapeProfile = IOS_PHONE_PROFILE,
+  profile: DeviceBodyProfile = IOS_PHONE_PROFILE,
 ) {
   const { aspect } = layout;
   const root = new Group();

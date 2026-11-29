@@ -99,7 +99,7 @@ export function issueAssigneesAfterPicks(
 
 /** A picker's picks, the read of the issue they were made against, and the set they last wrote. */
 export interface IssuePicks<T> {
-  readonly basis: object | null;
+  readonly basis: Labelled | Assigned | null;
   readonly draft: SelectionDraft<T>;
   readonly written: ReadonlyArray<string> | null;
 }
@@ -116,7 +116,7 @@ export function noIssuePicks<T>(): IssuePicks<T> {
  */
 export function issuePicksFor<T>(
   picks: IssuePicks<T>,
-  detail: object,
+  detail: Labelled | Assigned,
   open: boolean,
 ): IssuePicks<T> {
   if (picks.basis === detail) return picks;

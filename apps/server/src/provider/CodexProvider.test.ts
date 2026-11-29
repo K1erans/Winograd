@@ -15,7 +15,7 @@ import {
   applyPreferredCodexDefaultModel,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
-  makeCodexSkillsProbe,
+  createCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
 import { Predicate } from "effect";
@@ -128,7 +128,7 @@ it.effect("reuses one Codex skills helper per launch until it idles out", () =>
     const { helpers, spawner } = makeFakeCodexAppServers();
     const providerScope = yield* Scope.make();
 
-    const probe = yield* makeCodexSkillsProbe().pipe(
+    const probe = yield* createCodexSkillsProbe().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Scope.provide(providerScope),
     );

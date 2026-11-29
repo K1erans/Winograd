@@ -694,7 +694,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       });
     }
 
-    for (const [name, entry] of [...fileEntries]) {
+    for (const [name, entry] of fileEntries) {
       if (entry.seenSource === undefined || present.includes(name)) continue;
       fileEntries.set(name, {
         seenSource: undefined,

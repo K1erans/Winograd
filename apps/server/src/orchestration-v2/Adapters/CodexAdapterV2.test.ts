@@ -1,7 +1,7 @@
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
-  makeProviderTextDeltaCoalescer,
+  createProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
 } from "./ProviderTextDeltaCoalescer.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -136,7 +136,7 @@ describe("CodexAdapterV2 assistant message streaming", () => {
     Effect.gen(function* () {
       const updates = yield* Ref.make<ReadonlyArray<ProviderTextDeltaUpdate>>([]);
 
-      const coalescer = yield* makeProviderTextDeltaCoalescer({
+      const coalescer = yield* createProviderTextDeltaCoalescer({
         flushIntervalMs: 50,
         emit: (update) => Ref.update(updates, (current) => [...current, update]),
       });
@@ -1127,7 +1127,7 @@ describe("CodexAdapterV2 process exit", () => {
         digest: yield* Digest.Digest,
         fileSystem: yield* FileSystem.FileSystem,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
-        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+        serverConfig: yield* ProviderReplayHarness.createReplayServerConfig(scenario).pipe(
           Effect.orDie,
         ),
       });
@@ -1331,9 +1331,9 @@ describe("CodexAdapterV2 session initialize", () => {
         digest: yield* Digest.Digest,
         fileSystem: yield* FileSystem.FileSystem,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
-        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(transcript.scenario).pipe(
-          Effect.orDie,
-        ),
+        serverConfig: yield* ProviderReplayHarness.createReplayServerConfig(
+          transcript.scenario,
+        ).pipe(Effect.orDie),
       };
 
       if (compatibility !== undefined) adapterOptions.compatibility = compatibility;
@@ -1893,7 +1893,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
 
-      const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+      const serverConfig = yield* ProviderReplayHarness.createReplayServerConfig(
         transcript.scenario,
       ).pipe(Effect.orDie);
 
@@ -3460,7 +3460,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         digest: yield* Digest.Digest,
         fileSystem: yield* FileSystem.FileSystem,
         idAllocator: yield* IdAllocator.IdAllocatorV2,
-        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+        serverConfig: yield* ProviderReplayHarness.createReplayServerConfig(scenario).pipe(
           Effect.orDie,
         ),
       });
@@ -13461,7 +13461,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           digest: yield* Digest.Digest,
           fileSystem: yield* FileSystem.FileSystem,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
-          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+          serverConfig: yield* ProviderReplayHarness.createReplayServerConfig(scenario).pipe(
             Effect.orDie,
           ),
         });

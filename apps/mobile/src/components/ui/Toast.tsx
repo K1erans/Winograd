@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
-import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
+import { MOBILE_MOTION, MOBILE_CORNER_RADIUS } from "../../lib/designTokens";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { AccessibilityInfo, Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
@@ -48,7 +48,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
   const gt = useGT();
   const { fontScale } = useWindowDimensions();
   const { colorScheme } = useControlTheme();
-  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
+  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_CORNER_RADIUS.toast;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction = props.singleLine || (!props.description && fontScale < 1.5);
 

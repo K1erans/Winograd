@@ -75,23 +75,20 @@ it("forgets native Back when a full-screen presentation covers the top card", ()
     render: () => null,
   });
 
+  // SAFETY: the view reads only these navigator props; the rest of its props are unused here.
+  const navigatorProps: V5StackViewProps = {
+    state,
+    navigation,
+    descriptors: { home: descriptor(home), thread: descriptor(thread) },
+    describe: () => descriptor(home),
+  } as never;
+
   const onNativePopChange = vi.fn();
   const root = createRoot(document.createElement("div"));
 
   try {
     act(() =>
-      root.render(
-        <V5CardStackView
-          // SAFETY: the view reads only these navigator props; the rest of its props are unused here.
-          {...({
-            state,
-            navigation,
-            descriptors: { home: descriptor(home), thread: descriptor(thread) },
-            describe: () => descriptor(home),
-          } as unknown as V5StackViewProps)}
-          onNativePopChange={onNativePopChange}
-        />,
-      ),
+      root.render(<V5CardStackView {...navigatorProps} onNativePopChange={onNativePopChange} />),
     );
 
     // A presentation covers the thread: nothing in the stack appears beneath it.

@@ -531,7 +531,7 @@ export const PiOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
     }),
 };
 
-export function makePiRecordingSpawner(
+export function createPiRecordingSpawner(
   live: ChildProcessSpawner.ChildProcessSpawner["Service"],
   entries: Array<ProviderReplayEntryType>,
 ): ChildProcessSpawner.ChildProcessSpawner["Service"] {

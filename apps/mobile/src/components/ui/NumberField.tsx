@@ -1,7 +1,6 @@
 import { Button, HStack, Picker, Popover, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
-  buttonBorderShape,
   buttonStyle,
   disabled,
   font,
@@ -14,6 +13,7 @@ import {
   tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
+import * as SwiftUIModifiers from "@expo/ui/swift-ui/modifiers";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -86,7 +86,7 @@ export function NumberField(props: NumberFieldProps) {
                 modifiers={[
                   labelStyle("iconOnly"),
                   buttonStyle("bordered"),
-                  buttonBorderShape("circle"),
+                  SwiftUIModifiers.buttonBorderShape("circle"),
                   tint(colors["--color-foreground"]),
                 ]}
               />
@@ -102,7 +102,7 @@ export function NumberField(props: NumberFieldProps) {
                 modifiers={[
                   labelStyle("iconOnly"),
                   buttonStyle("borderedProminent"),
-                  buttonBorderShape("circle"),
+                  SwiftUIModifiers.buttonBorderShape("circle"),
                   tint(colors["--color-prominent-action"]),
                   foregroundStyle(colors["--color-prominent-action-foreground"]),
                 ]}

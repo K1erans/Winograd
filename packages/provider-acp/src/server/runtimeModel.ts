@@ -1647,7 +1647,7 @@ export interface AcpUnreadToolCalls {
   readonly has: (sessionId: string, toolCallId: string) => boolean;
 }
 
-export function makeAcpUnreadToolCalls(): AcpUnreadToolCalls {
+export function createAcpUnreadToolCalls(): AcpUnreadToolCalls {
   // A notification whose session cannot be read is recorded for every session.
   const ANY_SESSION = Symbol("any session");
   const bySession = new Map<string | typeof ANY_SESSION, Set<string>>();

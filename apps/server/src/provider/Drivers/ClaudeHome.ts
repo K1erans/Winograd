@@ -35,7 +35,7 @@ export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function
   return path.resolve(path.join(home, ".claude"));
 });
 
-export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function* (
+export const buildClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function* (
   config: Pick<ClaudeSettings, "homePath">,
   baseEnv?: NodeJS.ProcessEnv,
 ): Effect.fn.Return<NodeJS.ProcessEnv, never, Path.Path> {
@@ -70,7 +70,7 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
 ];
 
 /**
- * Base env for the Claude processes Winograd runs, before `makeClaudeEnvironment`.
+ * Base env for the Claude processes Winograd runs, before `buildClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so Winograd applies that override itself.
  */
 export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnvironment")(function* (

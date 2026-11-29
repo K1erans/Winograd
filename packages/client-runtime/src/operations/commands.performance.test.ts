@@ -60,7 +60,7 @@ const encodeDispatchCommandOutput = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2RpcSchemas.dispatchCommand.output),
 );
 
-function encodedBytes(value: unknown): number {
+function encodedBytes<Value>(value: Value): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength;
 }
 

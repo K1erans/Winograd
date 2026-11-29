@@ -458,6 +458,11 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
 ]);
 
+/** A linked-environment tool's arguments; the rest are the tool's own. */
+interface LinkedToolParams {
+  readonly environmentId?: EnvironmentId;
+}
+
 /**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
@@ -471,7 +476,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-  const handlers: Record<string, unknown> = { ...checked };
+  const handlers = new Map<string, unknown>(Object.entries(checked));
 
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -500,11 +505,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       );
 
     // SAFETY: `handlers` started as `checked`, whose entry for this tool is its checked handler.
-    const here = handlers[name] as (
-      params: object,
+    const here = handlers.get(name) as (
+      params: Omit<LinkedToolParams, "environmentId">,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
 
-    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
+    handlers.set(name, ({ environmentId, ...params }: LinkedToolParams) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
@@ -523,11 +528,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         });
 
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
-      });
+      }),
+    );
   }
 
   // SAFETY: every key still holds the checked handler or its forwarding wrapper for the same tool.
-  return handlers as Toolkit.HandlersFrom<Tools>;
+  return Object.fromEntries(handlers) as Toolkit.HandlersFrom<Tools>;
 });
 
 export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(

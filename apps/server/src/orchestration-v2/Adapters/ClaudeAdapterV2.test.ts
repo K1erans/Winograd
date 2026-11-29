@@ -114,7 +114,7 @@ import {
   withClaudeCodeModelRoutes,
 } from "../../provider/ClaudeModelCatalog.ts";
 import {
-  makeClaudeCodeModelRoutes,
+  createClaudeCodeModelRoutes,
   resolveClaudeModelSettingsKey,
 } from "../../provider/ClaudeCodeModelRoutes.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
@@ -405,7 +405,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     "-- --thinking-display omitted",
     "--thinking-display summarized -- --thinking-display omitted",
   ])("does not treat operands after -- as SDK flags: %s", (launchArgs) => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "thinking-thread",
       resume: false,
@@ -422,7 +422,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     ["--dangerously-skip-permissions", "bypassPermissions"],
     ["--dangerously-skip-permissions --permission-mode plan", "plan"],
   ])("folds %s into the SDK permission mode", (launchArgs, expected) => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-permission-override",
       resume: false,
@@ -437,7 +437,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
   });
 
   it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-add-dir",
       resume: false,
@@ -479,7 +479,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     ]);
     assert.isUndefined(options.extraArgs?.["plugin-dir"]);
 
-    const bare = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const bare = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-bare-plugin-dir",
       resume: false,
@@ -556,7 +556,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       assert.isUndefined(override(value), String(value));
     }
 
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-tool-search",
       resume: false,
@@ -565,7 +565,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       toolSearchOverride: "true",
     });
 
-    // SAFETY: makeClaudeQueryOptions always passes flag settings as an object, never a file path.
+    // SAFETY: buildClaudeQueryOptions always passes flag settings as an object, never a file path.
     assert.deepEqual((options.settings as { env?: Record<string, string> }).env, {
       OTHER: "kept",
       ENABLE_TOOL_SEARCH: "true",
@@ -573,7 +573,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
   });
 
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-auto-compact",
       resume: false,
@@ -581,7 +581,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "400000" },
     });
 
-    // SAFETY: makeClaudeQueryOptions always passes flag settings as an object, never a file path.
+    // SAFETY: buildClaudeQueryOptions always passes flag settings as an object, never a file path.
     assert.equal(
       (options.settings as { env?: Record<string, string> }).env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
       "400000",
@@ -589,7 +589,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
   });
 
   it("sends a custom model named like a Claude Code alias to the API unchanged", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: { instanceId: CLAUDE_TEST_MODEL_SELECTION.instanceId, model: "opus" },
       modelCatalog: scopeClaudeModelCatalog(
         BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -602,7 +602,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     });
 
     // Claude Code expands a bare alias to its own model unless ANTHROPIC_DEFAULT_<ALIAS>_MODEL overrides it.
-    // SAFETY: object flag settings carry string env values, as makeClaudeQueryOptions writes them.
+    // SAFETY: object flag settings carry string env values, as buildClaudeQueryOptions writes them.
     const settingsEnv = Predicate.isObjectKeyword(options.settings)
       ? (options.settings as { env?: Record<string, string> }).env
       : undefined;
@@ -974,7 +974,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       },
     });
 
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-sonnet-4-6",
@@ -1007,7 +1007,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
   });
 
   it("logs --settings key names without their values", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapterV2.buildClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-thread-claude-settings-log",
       resume: false,
@@ -1027,7 +1027,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     readonly deviceToolsAvailable: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) => {
-    const queryInput: Parameters<typeof ClaudeAdapterV2.makeClaudeQueryOptions>[0] = {
+    const queryInput: Parameters<typeof ClaudeAdapterV2.buildClaudeQueryOptions>[0] = {
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-opus-5-5",
@@ -1040,7 +1040,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
       environment: {},
     };
 
-    return ClaudeAdapterV2.makeClaudeQueryOptions(
+    return ClaudeAdapterV2.buildClaudeQueryOptions(
       input.mcp
         ? {
             ...queryInput,
@@ -3712,7 +3712,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
         options: {
-          ...ClaudeAdapterV2.makeClaudeQueryOptions({
+          ...ClaudeAdapterV2.buildClaudeQueryOptions({
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
             nativeThreadId: "native-thread-claude-mcp-channel",
             title: "Existing T3 title",
@@ -3750,7 +3750,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       });
 
       const offering = yield* session
-        .offer(ClaudeAdapterV2.makeClaudeUserMessage({ text: "Inspect the attachment." }), () => {
+        .offer(ClaudeAdapterV2.buildClaudeUserMessage({ text: "Inspect the attachment." }), () => {
           committed = true;
         })
         .pipe(Effect.forkChild);
@@ -7067,7 +7067,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   // regression: #29750 Claude sets a goal only from a prompt that opens with /goal
   it("keeps a /goal that mentions a skill as one native goal command", () => {
-    const message = ClaudeAdapterV2.makeClaudeUserMessage({
+    const message = ClaudeAdapterV2.buildClaudeUserMessage({
       text: "/goal fix all the gaps.\ndecompile target.ipa into ./target/\n$review",
       skills: new Map([["review", { path: "/home/me/.claude/skills/review/SKILL.md" }]]),
     });
@@ -9181,7 +9181,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
 
-        const routes = yield* makeClaudeCodeModelRoutes(
+        const routes = yield* createClaudeCodeModelRoutes(
           (cwd) =>
             resolveClaudeModelSettingsKey(["project", "local"], cwd).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),

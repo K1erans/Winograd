@@ -29,13 +29,13 @@ import { createDeviceMotion } from "./deviceMotion.ts";
 import { createDeviceFraming } from "./deviceFraming.ts";
 import { nearestDeviceView } from "./deviceViewSnap.ts";
 import type { DeviceScreenSize } from "./stream.ts";
-import { IOS_PHONE_PROFILE, type DeviceShapeProfile } from "./shapeProfile.ts";
+import { IOS_PHONE_PROFILE, type DeviceBodyProfile } from "./shapeProfile.ts";
 
 export interface PhoneViewer {
   readonly setModel: (source: DeviceModelSource | null) => void;
   readonly setAccessory: (source: DeviceAccessorySource | null) => void;
   readonly frameUpdated: () => void;
-  readonly setScreen: (screen: DeviceScreenSize | null, profile?: DeviceShapeProfile) => void;
+  readonly setScreen: (screen: DeviceScreenSize | null, profile?: DeviceBodyProfile) => void;
   readonly setFoldAngle: (angle: number | null) => void;
   readonly resize: (width: number, height: number, pixelRatio: number) => void;
   readonly screenPoint: (
@@ -59,7 +59,7 @@ export function createPhoneViewer(options: {
   readonly onUnavailable: () => void;
   readonly onModelError?: (cause: unknown) => void;
   readonly onFramingAspect?: (aspect: number) => void;
-  readonly profile?: DeviceShapeProfile;
+  readonly profile?: DeviceBodyProfile;
   readonly model?: DeviceModelSource | null;
   readonly accessory?: DeviceAccessorySource | null;
   readonly foldAngle?: number | null;

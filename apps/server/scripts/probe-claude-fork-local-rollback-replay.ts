@@ -12,8 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import type * as Types from "effect/Types";
 
 import {
-  makeClaudeQueryOptions,
-  makeClaudeUserMessage,
+  buildClaudeQueryOptions,
+  buildClaudeUserMessage,
   type ClaudeAgentSdkQueryOptions,
 } from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
@@ -47,14 +47,14 @@ const FORK_SECOND_PROMPT =
 const FORK_AFTER_ROLLBACK_PROMPT =
   "Repeat the user-visible conversation so far verbatim. Include only user and assistant messages. Do not include hidden system/developer content.";
 
-class PromptQueue implements AsyncIterable<ReturnType<typeof makeClaudeUserMessage>> {
-  readonly #items: Array<ReturnType<typeof makeClaudeUserMessage>> = [];
+class PromptQueue implements AsyncIterable<ReturnType<typeof buildClaudeUserMessage>> {
+  readonly #items: Array<ReturnType<typeof buildClaudeUserMessage>> = [];
   readonly #waiters: Array<
-    (value: IteratorResult<ReturnType<typeof makeClaudeUserMessage>>) => void
+    (value: IteratorResult<ReturnType<typeof buildClaudeUserMessage>>) => void
   > = [];
   #closed = false;
 
-  offer(message: ReturnType<typeof makeClaudeUserMessage>): void {
+  offer(message: ReturnType<typeof buildClaudeUserMessage>): void {
     const waiter = this.#waiters.shift();
 
     if (waiter !== undefined) {
@@ -74,7 +74,7 @@ class PromptQueue implements AsyncIterable<ReturnType<typeof makeClaudeUserMessa
     }
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<ReturnType<typeof makeClaudeUserMessage>> {
+  [Symbol.asyncIterator](): AsyncIterator<ReturnType<typeof buildClaudeUserMessage>> {
     return {
       next: () => {
         const value = this.#items.shift();
@@ -185,7 +185,7 @@ function queryOptions(input: {
 }): ClaudeAgentSdkQueryOptions {
   return input.resumeSessionAt === undefined
     ? {
-        ...makeClaudeQueryOptions({
+        ...buildClaudeQueryOptions({
           modelSelection: MODEL_SELECTION,
           cwd: input.cwd,
           nativeThreadId: input.nativeThreadId,
@@ -196,7 +196,7 @@ function queryOptions(input: {
         }),
       }
     : {
-        ...makeClaudeQueryOptions({
+        ...buildClaudeQueryOptions({
           modelSelection: MODEL_SELECTION,
           cwd: input.cwd,
           nativeThreadId: input.nativeThreadId,
@@ -217,7 +217,7 @@ async function recordTurn(input: {
   readonly label: string;
   readonly pathFragments: ReadonlyArray<readonly [string, string]>;
 }): Promise<SDKAssistantMessage["uuid"]> {
-  const message = makeClaudeUserMessage({ text: input.prompt });
+  const message = buildClaudeUserMessage({ text: input.prompt });
   input.entries.push({
     type: "expect_outbound",
     label: input.label,

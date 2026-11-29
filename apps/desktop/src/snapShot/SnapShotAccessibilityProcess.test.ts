@@ -15,7 +15,7 @@ const forkMock = vi.hoisted(() =>
 vi.mock("node:child_process", () => ({ fork: forkMock }));
 
 import {
-  makeSnapShotAccessibilityProcessPool,
+  createSnapShotAccessibilityProcessPool,
   startSnapShotAccessibilityProcess,
 } from "./SnapShotAccessibilityProcess.ts";
 
@@ -72,7 +72,7 @@ it("replaces a warm helper that exits before capture", async () => {
     .mockReturnValueOnce(exitedWorker)
     .mockReturnValueOnce(captureWorker)
     .mockReturnValueOnce(replacementWorker);
-  const pool = makeSnapShotAccessibilityProcessPool("accessibility.cjs");
+  const pool = createSnapShotAccessibilityProcessPool("accessibility.cjs");
 
   pool.warm();
   exitedWorker.emit("exit", 1);

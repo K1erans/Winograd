@@ -2941,5 +2941,3 @@ export const createMuseAdapterV2 = Effect.fn("createMuseAdapterV2")(function* (
     }),
   });
 });
-
-export const makeMuseAdapterV2 = createMuseAdapterV2;

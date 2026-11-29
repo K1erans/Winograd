@@ -16,6 +16,7 @@ import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import type * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -27,10 +28,13 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
 import { Predicate } from "effect";
 
+/** Event properties as PostHog receives them. */
+export type AnalyticsProperties = Readonly<Record<string, Schema.Json | undefined>>;
+
 interface BufferedAnalyticsEvent {
   readonly uuid: string;
   readonly event: string;
-  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly properties?: AnalyticsProperties;
   readonly capturedAt: string;
   /** Sent under its own id, without the install id, so it links to nothing else. */
   readonly anonymous?: true;
@@ -123,7 +127,7 @@ export class AnalyticsService extends Context.Service<
     /** Whether the event was queued to send; false when telemetry is off. */
     readonly record: (
       event: string,
-      properties?: Readonly<Record<string, unknown>>,
+      properties?: AnalyticsProperties,
       options?: { readonly anonymous?: boolean },
     ) => Effect.Effect<boolean>;
 
@@ -223,7 +227,7 @@ export const make = Effect.gen(function* () {
   const enqueueBufferedEvent = (
     uuid: string,
     event: string,
-    properties: Readonly<Record<string, unknown>> | undefined,
+    properties: AnalyticsProperties | undefined,
     anonymous: boolean,
   ) =>
     Effect.flatMap(DateTime.now, (now) =>

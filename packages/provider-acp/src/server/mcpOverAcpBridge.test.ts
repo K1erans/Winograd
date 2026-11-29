@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
-import { AcpMcpOverAcpError, makeAcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
+import { AcpMcpOverAcpError, createAcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 
 describe("AcpMcpOverAcpBridge", () => {
   it.effect("forwards authenticated MCP requests and closes the negotiated session", () =>
@@ -25,7 +25,7 @@ describe("AcpMcpOverAcpBridge", () => {
 
       let deletes = 0;
 
-      const bridge = yield* makeAcpMcpOverAcpBridge({
+      const bridge = yield* createAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         toolExposure: "deferred-proxy",
@@ -130,7 +130,7 @@ describe("AcpMcpOverAcpBridge", () => {
     Effect.gen(function* () {
       const started = Promise.withResolvers<AbortSignal>();
 
-      const bridge = yield* makeAcpMcpOverAcpBridge({
+      const bridge = yield* createAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         allocateConnectionId: Effect.succeed("connection-1"),
@@ -164,7 +164,7 @@ describe("AcpMcpOverAcpBridge", () => {
           headers: { "content-type": "application/json", "mcp-session-id": "session-42" },
         });
 
-      const bridge = yield* makeAcpMcpOverAcpBridge({
+      const bridge = yield* createAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         allocateConnectionId: Effect.succeed("connection-1"),
@@ -211,7 +211,7 @@ describe("AcpMcpOverAcpBridge", () => {
       const deleteSignals: AbortSignal[] = [];
       let nextConnectionId = 0;
 
-      const bridge = yield* makeAcpMcpOverAcpBridge({
+      const bridge = yield* createAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         allocateConnectionId: Effect.sync(() => `connection-${++nextConnectionId}`),
@@ -272,7 +272,7 @@ describe("AcpMcpOverAcpBridge", () => {
 
   it.effect("rejects unknown servers, connections, and oversized messages", () =>
     Effect.gen(function* () {
-      const bridge = yield* makeAcpMcpOverAcpBridge({
+      const bridge = yield* createAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
         allocateConnectionId: Effect.succeed("connection-1"),

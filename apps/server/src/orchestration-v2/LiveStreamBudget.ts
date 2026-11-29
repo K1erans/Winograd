@@ -26,7 +26,7 @@ export interface RetainedLiveItem<A> {
 // Immutable events are shared across subscribers; cache sizes without retaining events or serialized copies.
 const serializedSizes = new WeakMap<object, number>();
 
-function serializedSize(value: object): number {
+function serializedSize<A extends object>(value: A): number {
   const cached = serializedSizes.get(value);
 
   if (cached !== undefined) {
@@ -89,13 +89,13 @@ export const createLiveStreamBudget = Effect.fn("createLiveStreamBudget")(functi
     return yield* failure;
   });
 
-  const retain = <A extends object>(value: A, payload: object = value) =>
+  const retain = <A extends object>(value: A) =>
     Effect.suspend(() => {
       if (failure) {
         return Effect.fail(failure);
       }
 
-      const serializedBytes = serializedSize(payload);
+      const serializedBytes = serializedSize(value);
       const nextItems = retained.size + 1;
       const nextSerializedBytes = retainedSerializedBytes + serializedBytes;
 

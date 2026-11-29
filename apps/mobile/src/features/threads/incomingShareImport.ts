@@ -149,7 +149,7 @@ interface ImportedShare {
  * starts its import at most once; alerts, navigation and notifications all
  * follow an await, never run inside the read.
  */
-export function makeIncomingShareImports(deps: ShareImportDeps) {
+export function createIncomingShareImports(deps: ShareImportDeps) {
   const entries = new Map<string, Entry>();
 
   // Shares each route already moved into a draft. Sending clears the draft's

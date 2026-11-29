@@ -8,7 +8,7 @@ import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import { RotatingFileSink, makeAsyncRotatingFileSink } from "./logging.ts";
+import { RotatingFileSink, createAsyncRotatingFileSink } from "./logging.ts";
 import { Predicate } from "effect";
 
 const tempDirectories: string[] = [];
@@ -55,7 +55,7 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
         const sink =
           mode === "synchronous"
             ? new RotatingFileSink(options)
-            : yield* makeAsyncRotatingFileSink(options);
+            : yield* createAsyncRotatingFileSink(options);
 
         if (sink instanceof RotatingFileSink) sink.write("current");
         else yield* sink.write("current");
@@ -82,12 +82,12 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
         (_, index) => `${index.toString().padStart(3, "0")}\n`,
       );
 
-      const sink = yield* makeAsyncRotatingFileSink({ filePath, maxBytes: 32, maxFiles: 20 });
+      const sink = yield* createAsyncRotatingFileSink({ filePath, maxBytes: 32, maxFiles: 20 });
       yield* Effect.forEach(lines, (line) => sink.write(line), {
         concurrency: "unbounded",
         discard: true,
       });
-      const resumed = yield* makeAsyncRotatingFileSink({ filePath, maxBytes: 32, maxFiles: 20 });
+      const resumed = yield* createAsyncRotatingFileSink({ filePath, maxBytes: 32, maxFiles: 20 });
       yield* resumed.write("100\n");
       expect(NodeFS.existsSync(`${filePath}.50`)).toBe(false);
 
@@ -112,7 +112,7 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
       const fs = yield* FileSystem.FileSystem;
       let attempts = 0;
 
-      const sink = yield* makeAsyncRotatingFileSink({ filePath, maxBytes: 8, maxFiles: 2 }).pipe(
+      const sink = yield* createAsyncRotatingFileSink({ filePath, maxBytes: 8, maxFiles: 2 }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           writeFile: (path, bytes, options) =>

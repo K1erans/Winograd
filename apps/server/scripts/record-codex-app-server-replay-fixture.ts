@@ -63,7 +63,7 @@ import {
   type CodexRecordedValue,
   type CodexReplayRecord,
 } from "./codexReplayRecordingRecords.ts";
-import { makeReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
+import { createReplayRecorderDeferredRegistry } from "./replayRecorderDeferredRegistry.ts";
 import { Predicate } from "effect";
 
 const CODEX_REPLAY_PLAN_MODE_DEVELOPER_INSTRUCTIONS =
@@ -210,7 +210,6 @@ function defaultTranscriptUrl(scenario: ReplayScenario): URL {
   );
 }
 
-
 function parseScenarios(): ReadonlyArray<ScenarioName> {
   const rawValues = [
     ...readArgValues("--scenario"),
@@ -278,7 +277,9 @@ function classifyJsonRpcPayload(payload: CodexRecordedValue): string {
 }
 
 function protocolMethod(payload: CodexRecordedValue): string | undefined {
-  return isCodexRecordedObject(payload) && Predicate.isString(payload.method) ? payload.method : undefined;
+  return isCodexRecordedObject(payload) && Predicate.isString(payload.method)
+    ? payload.method
+    : undefined;
 }
 
 function protocolId(payload: CodexRecordedValue): string | number | undefined {
@@ -310,7 +311,9 @@ function inferCodexVersion(payload: CodexRecordedValue): string | undefined {
 
   const thread = result.thread;
 
-  return isCodexRecordedObject(thread) && Predicate.isString(thread.cliVersion) ? thread.cliVersion : undefined;
+  return isCodexRecordedObject(thread) && Predicate.isString(thread.cliVersion)
+    ? thread.cliVersion
+    : undefined;
 }
 
 function turnInput(prompt: string): TurnStartInput {
@@ -1100,7 +1103,10 @@ function layerCodex({ recorder }: { readonly recorder: Recorder }) {
       const label = method ?? correlatedRequestMethod;
 
       const type = event.direction === "outgoing" ? "expect_outbound" : "emit_inbound";
-      const record: CodexReplayRecord = label ? { type, label, frame: payload } : { type, frame: payload };
+
+      const record: CodexReplayRecord = label
+        ? { type, label, frame: payload }
+        : { type, frame: payload };
 
       return Effect.gen(function* () {
         yield* updateVersion;
@@ -1246,9 +1252,9 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
     readonly run: ReplayRun;
     readonly recorder: Recorder;
   }) {
-    const startedTurns = yield* makeReplayRecorderDeferredRegistry();
-    const completedTurns = yield* makeReplayRecorderDeferredRegistry();
-    const startedCommandExecutions = yield* makeReplayRecorderDeferredRegistry();
+    const startedTurns = yield* createReplayRecorderDeferredRegistry();
+    const completedTurns = yield* createReplayRecorderDeferredRegistry();
+    const startedCommandExecutions = yield* createReplayRecorderDeferredRegistry();
     let approvalGate: Deferred.Deferred<void> | undefined;
     const getStarted = startedTurns.getOrCreate;
     const getCompletion = completedTurns.getOrCreate;

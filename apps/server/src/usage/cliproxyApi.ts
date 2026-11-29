@@ -6,10 +6,12 @@ import {
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
@@ -396,7 +398,25 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
   ],
 ]);
 
-export const makeCliproxyApi = Effect.gen(function* () {
+export class CliproxyApi extends Context.Service<
+  CliproxyApi,
+  {
+    readonly readAccounts: (hub: CliproxyHub) => Effect.Effect<
+      {
+        readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
+        readonly unreadProviders: ReadonlyArray<string>;
+      },
+      UsageLimitSourceError
+    >;
+    readonly consume: (
+      hub: CliproxyHub,
+      accountId: string,
+      creditId: string,
+    ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageLimitSourceError>;
+  }
+>()("wino/usage/cliproxyApi") {}
+
+export const make = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
 
@@ -641,5 +661,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
   });
 
-  return { readAccounts, consume };
+  return CliproxyApi.of({ readAccounts, consume });
 });
+
+export const layer = Layer.effect(CliproxyApi, make);

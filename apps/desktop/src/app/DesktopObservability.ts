@@ -427,7 +427,7 @@ const writeBackendChildLogRecord = Effect.fn("desktop.observability.writeBackend
     input: {
       readonly message: string;
       readonly level: "INFO" | "ERROR";
-      readonly annotations: Record<string, unknown>;
+      readonly annotations: Readonly<Record<string, string>>;
     },
   ): Effect.fn.Return<void> {
     return yield* Effect.gen(function* () {

@@ -33,9 +33,9 @@ import * as AcpErrors from "effect-acp/errors";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   isAntigravityTextGenerationAvailable,
-  makeAntigravityTextGeneration,
+  createAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
-import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
+import { createAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
@@ -54,7 +54,7 @@ import {
   antigravityServesT3Code,
   antigravitySessionMode,
   antigravityThinkingConfig,
-  makeAntigravityAcpRuntime,
+  createAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
@@ -67,14 +67,14 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
-  makeAntigravityAdapterV2,
+  createAntigravityAdapterV2,
   type AntigravityAdapterV2RuntimeInput,
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
-  makeAntigravityProvider,
+  createAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -411,7 +411,7 @@ export const AntigravityDriver: ProviderDriver<
           : { ...processEnvironment, ...threadEnvironment },
       );
 
-      const runtime = yield* makeAntigravityAcpRuntime({
+      const runtime = yield* createAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
@@ -630,7 +630,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* runtime.drainEvents;
     }, Effect.scoped);
 
-    const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
+    const authFlow: AntigravityAuth = yield* createAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
       onAuthenticated: publishCatalog,
@@ -731,7 +731,7 @@ export const AntigravityDriver: ProviderDriver<
           };
     });
 
-    const provider = yield* makeAntigravityProvider(
+    const provider = yield* createAntigravityProvider(
       settings,
       rememberedRuntimeModes
         ? {
@@ -793,7 +793,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
 
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+    const orchestrationAdapter = yield* createAntigravityAdapterV2({
       instanceId,
       selfInvocation,
       makeRuntime,
@@ -827,7 +827,7 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
-    const textGeneration = yield* makeAntigravityTextGeneration({
+    const textGeneration = yield* createAntigravityTextGeneration({
       profileDirectory,
       defaultModel,
       withProcess: authFlow.withProcess,

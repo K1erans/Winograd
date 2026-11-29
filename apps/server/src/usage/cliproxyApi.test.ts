@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
-import { makeCliproxyApi } from "./cliproxyApi.ts";
+import * as CliproxyApi from "./cliproxyApi.ts";
 import { Predicate, Match } from "effect";
 
 const config = {
@@ -136,7 +136,7 @@ function fixture(
 
   return {
     requests,
-    api: makeCliproxyApi.pipe(
+    api: CliproxyApi.make.pipe(
       Effect.provideService(HttpClient.HttpClient, http),
       Effect.provide(NodeCrypto.layer),
     ),
@@ -148,7 +148,7 @@ const unreachableHub = (
     request: Parameters<Parameters<typeof HttpClient.make>[0]>[0],
   ) => HttpClientError.HttpClientError,
 ) =>
-  makeCliproxyApi.pipe(
+  CliproxyApi.make.pipe(
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) => Effect.fail(fail(request))),
@@ -209,7 +209,7 @@ describe("CLIProxyAPI hub failures", () => {
         ),
       );
 
-      const api = yield* makeCliproxyApi.pipe(
+      const api = yield* CliproxyApi.make.pipe(
         Effect.provideService(HttpClient.HttpClient, test),
         Effect.provide(NodeCrypto.layer),
       );

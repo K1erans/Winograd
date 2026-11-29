@@ -12,7 +12,7 @@ import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
-  makeAcpClientPolicyGrants,
+  createAcpClientPolicyGrants,
   mergeAcpChangedPaths,
   type AcpRuntimePolicy,
 } from "./clientPolicy.ts";
@@ -647,9 +647,9 @@ describe("client terminal disposition", () => {
   });
 });
 
-describe("makeAcpClientPolicyGrants", () => {
+describe("createAcpClientPolicyGrants", () => {
   it("grants terminals only from execute approvals, never from any other approved kind", () => {
-    const grants = makeAcpClientPolicyGrants();
+    const grants = createAcpClientPolicyGrants();
 
     for (const toolKind of ["read", "edit", "switch_mode", "other", "unknown", "browse"]) {
       grants.recordApproval({ toolKind, scope: "session", turnKey: "turn-1" });
@@ -663,14 +663,14 @@ describe("makeAcpClientPolicyGrants", () => {
   });
 
   it("keeps accept-for-session command grants across turns", () => {
-    const grants = makeAcpClientPolicyGrants();
+    const grants = createAcpClientPolicyGrants();
     grants.recordApproval({ toolKind: "execute", scope: "session", turnKey: "turn-1" });
     assert.isTrue(grants.allowsExecute("turn-9"));
     assert.isTrue(grants.allowsExecute(null));
   });
 
   it("drops a turn's command grant when a later turn approves one", () => {
-    const grants = makeAcpClientPolicyGrants();
+    const grants = createAcpClientPolicyGrants();
     grants.recordApproval({ toolKind: "execute", scope: "turn", turnKey: "turn-1" });
     grants.recordApproval({ toolKind: "execute", scope: "turn", turnKey: "turn-2" });
     assert.isFalse(grants.allowsExecute("turn-1"));

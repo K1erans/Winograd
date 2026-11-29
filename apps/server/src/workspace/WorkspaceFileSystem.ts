@@ -22,7 +22,7 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 
-import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as ServerInternalPaths from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -169,7 +169,7 @@ export const make = Effect.gen(function* () {
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-  const isServerInternalPath = yield* makeIsServerInternalPath;
+  const { isServerInternalPath } = yield* ServerInternalPaths.ServerInternalPaths;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   const toHostPath = (requestedPath: string) =>
@@ -722,4 +722,6 @@ export const make = Effect.gen(function* () {
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
 });
 
-export const layer = Layer.effect(WorkspaceFileSystem, make);
+export const layer = Layer.effect(WorkspaceFileSystem, make).pipe(
+  Layer.provide(ServerInternalPaths.layer),
+);

@@ -70,7 +70,7 @@ import {
 } from "./KdeSnapShot.ts";
 import {
   captureRegionWindowSnapshot,
-  makeRegionSnapShotPool,
+  createRegionSnapShotPool,
   type RegionSnapShotPool,
   type RegionSnapShotSource,
 } from "./RegionSnapShot.ts";
@@ -78,7 +78,7 @@ import { type SnapShotAnimationDestination, SnapShotTransition } from "./SnapSho
 import type { AccessibleWindowIdentity } from "./SnapShotAccessibility.ts";
 import {
   type AccessibilityProcessPool,
-  makeSnapShotAccessibilityProcessPool,
+  createSnapShotAccessibilityProcessPool,
 } from "./SnapShotAccessibilityProcess.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
@@ -924,9 +924,9 @@ export const make = Effect.gen(function* () {
     "SnapShotAccessibilityWorker.cjs",
   );
 
-  const accessibilityProcessPool = makeSnapShotAccessibilityProcessPool(accessibilityWorkerPath);
+  const accessibilityProcessPool = createSnapShotAccessibilityProcessPool(accessibilityWorkerPath);
 
-  const regionSnapShotPool = makeRegionSnapShotPool(
+  const regionSnapShotPool = createRegionSnapShotPool(
     path.join(__dirname, "snapShot", "RegionSnapShotWorker.cjs"),
   );
 

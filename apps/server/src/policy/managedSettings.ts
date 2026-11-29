@@ -76,7 +76,7 @@ const getPath = (tree: unknown, segments: Segments): unknown => {
   return current;
 };
 
-const setPath = (tree: unknown, segments: Segments, value: unknown): unknown => {
+const setPath = (tree: unknown, segments: Segments, value: unknown) => {
   const [head, ...rest] = segments;
 
   if (head === undefined) return value;
@@ -88,11 +88,13 @@ const setPath = (tree: unknown, segments: Segments, value: unknown): unknown => 
     return remaining;
   }
 
-  return { ...record, [head]: setPath(record[head], rest, value) };
+  const child: unknown = setPath(record[head], rest, value);
+
+  return { ...record, [head]: child };
 };
 
 /** Fills keys `target` lacks from `defaults`, recursing into objects both sides hold. */
-const fillMissing = (target: unknown, defaults: unknown): unknown => {
+const fillMissing = (target: unknown, defaults: unknown) => {
   if (!Predicate.isObject(target) || !Predicate.isObject(defaults)) return target;
   const next = { ...target };
 
@@ -549,7 +551,7 @@ export function makeManagedSettings(
 
   // A file from before a setting replaced its legacy key holds the user's choice in that key, which
   // a default for the new setting would otherwise override.
-  const withoutLegacyChoices = (persisted: unknown): unknown => {
+  const withoutLegacyChoices = (persisted: unknown) => {
     if (!Predicate.isObject(persisted) || !Predicate.isObject(defaultsTree)) return defaultsTree;
     const kept = { ...defaultsTree };
 

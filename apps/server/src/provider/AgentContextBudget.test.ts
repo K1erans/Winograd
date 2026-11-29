@@ -21,7 +21,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
-  makeClaudeQueryOptions,
+  buildClaudeQueryOptions,
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -106,7 +106,7 @@ const toolHandlerServices = Layer.mergeAll(
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 const claudeSystemAppend = () => {
-  const { systemPrompt } = makeClaudeQueryOptions({
+  const { systemPrompt } = buildClaudeQueryOptions({
     modelSelection: {
       instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
       model: "claude-opus-5-5",

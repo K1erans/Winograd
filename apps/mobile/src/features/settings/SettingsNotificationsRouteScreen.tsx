@@ -58,7 +58,7 @@ import {
 } from "../cloud/linkEnvironment";
 import { refreshManagedRelayEnvironments } from "../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
-import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
+import { createPermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -145,7 +145,7 @@ type NotificationStatus = "checking" | "enabled" | "disabled" | "unsupported";
 
 type LiveActivityStatus = "checking" | "enabled" | "disabled" | "signed-out" | "linking";
 
-const notificationStatusAtom = makePermissionStatusAtom<NotificationStatus>({
+const notificationStatusAtom = createPermissionStatusAtom<NotificationStatus>({
   label: "mobile:notification-permission",
   initial: "checking",
   read: async () => {

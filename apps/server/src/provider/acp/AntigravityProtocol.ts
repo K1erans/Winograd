@@ -237,7 +237,7 @@ export const extractAntigravityElicitationForm: NonNullable<
   };
 };
 
-export function makeAntigravityUserInputResponse(
+export function buildAntigravityUserInputResponse(
   request: EffectAcpSchema.RequestPermissionRequest,
   answers: ProviderUserInputAnswers,
 ): EffectAcpSchema.RequestPermissionResponse | undefined {
@@ -446,7 +446,7 @@ function antigravityClientReadPath(update: {
  * The agent never completes a subagent's `client_view_file` call, then fails every open call
  * with the next unrelated step error. Report reads T3 served as completed instead.
  */
-export function makeAntigravityReadRepair() {
+export function createAntigravityReadRepair() {
   type Outcome = "served" | "refused";
 
   const openReads = new Map<
@@ -709,7 +709,7 @@ function antigravityUpdateSteps(
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.
  */
-export function makeAntigravityUpdateStepsPlans() {
+export function createAntigravityUpdateStepsPlans() {
   const calls = new Set<string>();
 
   return (

@@ -20,7 +20,7 @@ import {
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
-import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
+import { createClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
@@ -115,7 +115,7 @@ function withFakeClaudeEnv<A, E, R>(
 
     const config = decodeClaudeSettings(input.claudeConfig ?? {});
 
-    const textGeneration = yield* makeClaudeTextGeneration(
+    const textGeneration = yield* createClaudeTextGeneration(
       config,
       environment,
       Effect.succeed(SYNTHETIC_CLAUDE_MODEL_CATALOG),

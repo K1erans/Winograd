@@ -50,7 +50,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { type AcpAdapterV2Flavor, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
-import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
+import { createAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -61,7 +61,7 @@ import {
   type AntigravityAdapterV2Options,
   type AntigravityAdapterV2RuntimeInput,
   makeAntigravityAcpAdapterFlavor,
-  makeAntigravityAdapterV2,
+  createAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
 
 // SAFETY: these tests call only pure flavor hooks, which never read the stubbed services.
@@ -259,11 +259,11 @@ describe("AntigravityAdapterV2 compaction", () => {
           readonly cwd: string;
         } | null>(null);
 
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* createAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
+            createAntigravityAcpRuntime({
               ...input,
               childProcessSpawner,
               spawn: {
@@ -434,7 +434,7 @@ describe("AntigravityAdapterV2 session open", () => {
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("antigravity-sign-in-test");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: () => Effect.fail(cause),
@@ -488,11 +488,11 @@ describe("AntigravityAdapterV2 client file system", () => {
       const crypto = yield* SecureRandom.SecureRandom;
       const instanceId = ProviderInstanceId.make("antigravity-containment-test");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -679,11 +679,11 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-workspace-change-test");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -881,12 +881,12 @@ describe("AntigravityAdapterV2 silent prompts", () => {
       const replied = yield* Deferred.make<void>();
       const instanceId = ProviderInstanceId.make("antigravity-silent-reply-test");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         profileDirectory,
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -1043,7 +1043,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           }
         | undefined;
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) => {
@@ -1052,7 +1052,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
             http: input.httpMcpServers ?? [],
           };
 
-          return makeAntigravityAcpRuntime({
+          return createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -1416,11 +1416,11 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         const unfinishedText = "Still running when turn ended.";
         const largeShot = "A".repeat(12 * 1024 * 1024);
 
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* createAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
+            createAntigravityAcpRuntime({
               ...input,
               childProcessSpawner,
               spawn: {
@@ -1848,7 +1848,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     makeRuntime: (input) => {
       terminate = input.onTermination;
 
-      return makeAntigravityAcpRuntime({
+      return createAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
         spawn: {
@@ -1930,7 +1930,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
 
   const adapter =
     options === undefined
-      ? yield* makeAntigravityAdapterV2(adapterOptions)
+      ? yield* createAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
           flavor: withoutPromptInactivityTimeout(
@@ -3694,11 +3694,11 @@ describe("AntigravityAdapterV2 subagent reads", () => {
       const instanceId = ProviderInstanceId.make("antigravity-subagent-reads-test");
       const threadId = ThreadId.make("thread-antigravity-subagent-reads");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -3910,11 +3910,11 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       const modesSet: Array<string> = [];
       const instanceId = ProviderInstanceId.make("antigravity-ceiling-test");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -3989,11 +3989,11 @@ describe("AntigravityAdapterV2 runtime mode ceiling", () => {
       let runtime: AcpSessionRuntime.AcpSessionRuntime["Service"] | undefined;
       const instanceId = ProviderInstanceId.make("antigravity-plan-exit-test");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -4089,11 +4089,11 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         const promptReceived = yield* Deferred.make<Parameters<RuntimeService["prompt"]>[0]>();
         const instanceId = ProviderInstanceId.make("antigravity-system-prompt-test");
 
-        const adapter = yield* makeAntigravityAdapterV2({
+        const adapter = yield* createAntigravityAdapterV2({
           instanceId,
           selfInvocation: yield* resolveSelfInvocation(),
           makeRuntime: (input) =>
-            makeAntigravityAcpRuntime({
+            createAntigravityAcpRuntime({
               ...input,
               childProcessSpawner,
               spawn: {
@@ -4224,11 +4224,11 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
       const instanceId = ProviderInstanceId.make("antigravity-update-steps-test");
       const threadId = ThreadId.make("thread-antigravity-update-steps");
 
-      const adapter = yield* makeAntigravityAdapterV2({
+      const adapter = yield* createAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) =>
-          makeAntigravityAcpRuntime({
+          createAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {

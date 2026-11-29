@@ -17,8 +17,8 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeEnvironmentHttpRequest,
-  makeEnvironmentHttpApiGroupClient,
-  makeEnvironmentHttpApiUrlBuilder,
+  createEnvironmentHttpApiGroupClient,
+  createEnvironmentHttpApiUrlBuilder,
   RemoteEnvironmentAuthFetchError,
   RemoteEnvironmentAuthTimeoutError,
   type RemoteEnvironmentRequestError,
@@ -110,7 +110,7 @@ const buildEnvironmentAuthHeaders = Effect.fn("environmentHttpAuth.buildEnvironm
  * without a root.
  */
 export const executeAuthenticatedEnvironmentHttpRequest = <
-  Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
+  Group extends Parameters<typeof createEnvironmentHttpApiGroupClient>[1],
   A,
   E,
   R,
@@ -127,7 +127,7 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
 /** Sends the request with this client's own credentials on the supervised environment. */
 export const executeConnectedEnvironmentHttpRequest = Effect.fn(
   "clientRuntime.state.executeConnectedEnvironmentHttpRequest",
-)(function* <Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1], A, E, R>(
+)(function* <Group extends Parameters<typeof createEnvironmentHttpApiGroupClient>[1], A, E, R>(
   input: Omit<
     Parameters<typeof executeEnvironmentRequest<Group, A, E, R>>[0],
     "prepared" | "signer" | "remoteAuthorization"
@@ -156,7 +156,7 @@ export const executeConnectedEnvironmentHttpRequest = Effect.fn(
 const ENVIRONMENT_REQUEST_SPAN = "clientRuntime.state.executeAuthenticatedEnvironmentHttpRequest";
 
 const executeEnvironmentRequest = Effect.fnUntraced(function* <
-  Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
+  Group extends Parameters<typeof createEnvironmentHttpApiGroupClient>[1],
   A,
   E,
   R,
@@ -175,13 +175,13 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
    * params exactly like the request client, so the DPoP proof matches the
    * URL actually sent.
    */
-  readonly url: (urls: ReturnType<typeof makeEnvironmentHttpApiUrlBuilder>[Group]) => string;
+  readonly url: (urls: ReturnType<typeof createEnvironmentHttpApiUrlBuilder>[Group]) => string;
   readonly timeoutMs: number;
   /** Extra fetch options, such as refusing redirects for credentialed audio uploads. */
   readonly requestInit?: RequestInit;
   readonly group: Group;
   readonly request: (input: {
-    readonly client: Effect.Success<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>>;
+    readonly client: Effect.Success<ReturnType<typeof createEnvironmentHttpApiGroupClient<Group>>>;
     readonly headers: EnvironmentHttpAuthHeaders;
   }) => Effect.Effect<A, E, R>;
   /** Some endpoints report rejected credentials in a successful response. */
@@ -189,12 +189,12 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 }): Effect.fn.Return<
   A,
   RemoteEnvironmentRequestError,
-  Effect.Services<ReturnType<typeof makeEnvironmentHttpApiGroupClient<Group>>> | R
+  Effect.Services<ReturnType<typeof createEnvironmentHttpApiGroupClient<Group>>> | R
 > {
   let httpBaseUrl = input.prepared.httpBaseUrl;
 
   const requestUrlFor = (baseUrl: string) =>
-    input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
+    input.url(createEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
 
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
@@ -245,7 +245,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       }
 
       const requestUrl = requestUrlFor(httpBaseUrl);
-      const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
+      const client = yield* createEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
 
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,

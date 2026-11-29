@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import * as WorktreesDirectory from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
@@ -62,12 +62,25 @@ interface WorktreeThread {
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
 }
 
-export const makeRestoreMissingWorktree = Effect.gen(function* () {
+export class RestoreMissingWorktree extends Context.Service<
+  RestoreMissingWorktree,
+  {
+    /** Recreates a thread's missing worktree or scratch folder; answers the checkout it recreated. */
+    readonly restore: (
+      thread: WorktreeThread,
+    ) => Effect.Effect<
+      RecreatedWorktree | void,
+      WorktreeRecreateError | WorktreeRecreateNoBaseError
+    >;
+  }
+>()("wino/workspace/restoreMissingWorktree") {}
+
+const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projects = yield* ProjectService.ProjectService;
-  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+  const { isManagedWorktreePath } = yield* WorktreesDirectory.ManagedWorktreePaths;
   const serverConfig = yield* ServerConfig.ServerConfig;
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
@@ -218,7 +231,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     );
   });
 
-  return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
+  const restore = Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
 
     if (worktreePath === null) return;
@@ -288,7 +301,13 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
 
     return { project, worktreePath };
   });
+
+  return RestoreMissingWorktree.of({ restore });
 });
+
+export const layer = Layer.effect(RestoreMissingWorktree, make).pipe(
+  Layer.provide(WorktreesDirectory.layer),
+);
 
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
@@ -306,7 +325,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
   ThreadWorktreeRestore,
   Effect.gen(function* () {
     const path = yield* Path.Path;
-    const restore = yield* makeRestoreMissingWorktree;
+    const { restore } = yield* RestoreMissingWorktree;
     // Sends restore before dispatch, so turn start finds the checkout present and runs setup from here.
     const recreated = new Map<ThreadId, RecreatedWorktree>();
 
@@ -318,17 +337,17 @@ export const layerThreadWorktreeRestore = Layer.effect(
 
         if (result !== undefined) recreated.set(thread.id, result);
       }),
-      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* (
-        threadId: ThreadId,
-      ) {
-        const result = recreated.get(threadId);
-        recreated.delete(threadId);
+      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")((threadId: ThreadId) =>
+        Effect.sync(() => {
+          const result = recreated.get(threadId);
+          recreated.delete(threadId);
 
-        return result;
-      }),
+          return result;
+        }),
+      ),
     };
   }),
-);
+).pipe(Layer.provide(layer));
 
 // Worktree setup uses terminals, so recovery must stay outside TerminalManager.
 export const makePrepareTerminalLaunch = Effect.fn(
@@ -337,7 +356,7 @@ export const makePrepareTerminalLaunch = Effect.fn(
   getThreadShell: (threadId: ThreadId) => Effect.Effect<WorktreeThread | null, LookupError>,
 ) {
   const path = yield* Path.Path;
-  const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
+  const { restore: restoreMissingWorktree } = yield* make;
 
   return Effect.fn("restoreMissingWorktree.prepareTerminalLaunch")(function* <
     Input extends {

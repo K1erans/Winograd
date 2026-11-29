@@ -22,7 +22,7 @@ import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
-import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
+import { createClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -52,7 +52,7 @@ import {
   scopeClaudeUpgradeMessageToChannel,
 } from "../ClaudeModelCatalog.ts";
 import {
-  makeClaudeCodeModelRoutes,
+  createClaudeCodeModelRoutes,
   resolveClaudeModelSettingsKey,
 } from "../ClaudeCodeModelRoutes.ts";
 import {
@@ -192,7 +192,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     // Only a successful probe records routes, so a failed one never sends turns back to slugs
     // the backend rejects.
-    const modelRoutes = yield* makeClaudeCodeModelRoutes(
+    const modelRoutes = yield* createClaudeCodeModelRoutes(
       (cwd) =>
         resolveClaudeModelSettingsKey(
           customHome ? ["project", "local"] : ["user", "project", "local"],
@@ -236,7 +236,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       ),
     );
 
-    const textGeneration = yield* makeClaudeTextGeneration(
+    const textGeneration = yield* createClaudeTextGeneration(
       effectiveConfig,
       processEnv,
       modelCatalog,

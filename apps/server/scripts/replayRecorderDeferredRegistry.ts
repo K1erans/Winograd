@@ -7,7 +7,7 @@ export interface ReplayRecorderDeferredRegistry {
   readonly succeed: (key: string) => Effect.Effect<void>;
 }
 
-export const makeReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorderDeferredRegistry")(
+export const createReplayRecorderDeferredRegistry = Effect.fn("makeReplayRecorderDeferredRegistry")(
   function* () {
     const state = yield* SynchronizedRef.make(new Map<string, Deferred.Deferred<void>>());
 
