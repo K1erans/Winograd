@@ -95,7 +95,7 @@ async function install(dir, key) {
 
   const base = (
     process.env.T3CODE_RELEASE_BASE_URL ||
-    "https://github.com/K1erans/t3code-upstream/releases/download"
+    "https://github.com/K1erans/Winograd/releases/download"
   ).replace(/\/+$/, "");
 
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
@@ -215,7 +215,7 @@ async function main() {
   if (!SUPPORTED.includes(key)) {
     throw new Error(
       `no Winograd CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/K1erans/t3code-upstream/releases",
+        "The desktop app is at https://github.com/K1erans/Winograd/releases",
     );
   }
 
