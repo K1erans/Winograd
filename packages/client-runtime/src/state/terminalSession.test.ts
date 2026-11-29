@@ -165,6 +165,24 @@ describe("terminal session reducers", () => {
     expect(attached).toMatchObject({ status: "error", error: "Failed to spawn PTY." });
   });
 
+  it.each([
+    { type: "exited", exitCode: 0, exitSignal: null },
+    { type: "closed" },
+    { type: "error", message: "Failed to spawn PTY." },
+  ] as const)("forgets the PID once the terminal is $type", (ended) => {
+    const running = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+      type: "snapshot",
+      snapshot: BASE_SNAPSHOT,
+    });
+    const after = applyTerminalAttachStreamEvent(running, {
+      ...ended,
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+    });
+
+    expect(after).toMatchObject({ status: ended.type, pid: null });
+  });
+
   it("follows the shared PTY grid from snapshots and activity without disturbing output", () => {
     const attached = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
       type: "snapshot",

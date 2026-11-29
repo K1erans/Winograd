@@ -933,6 +933,8 @@ export interface AcpAdapterV2Options {
     readonly afterPromptWireSettled?: () => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
     readonly afterPromptCallback?: () => Effect.Effect<void>;
+    /** A steer passed its admission check and is still applying under the callback permit. */
+    readonly onSteerAdmitted?: () => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
       readonly generation?: number;
       readonly requestId?: string;
@@ -9596,9 +9598,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           options?: {
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
+            /** Checked with no yield before the turn is marked finalized. */
+            readonly stillCurrent?: () => boolean;
           },
         ): Effect.fn.Return<void> {
-          if (context.finalized) return;
+          if (context.finalized || options?.stillCurrent?.() === false) return;
           const settledStatus = context.interrupted ? "interrupted" : status;
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
@@ -9840,7 +9844,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return;
             }
             const status = context.promptSettledStatus ?? "completed";
-            yield* finalizeTurn(context, status);
+            yield* finalizeTurn(context, status, undefined, { stillCurrent });
           }).pipe(Effect.forkIn(sessionScope), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
@@ -10977,6 +10981,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
+                  // Claimed with no yield after the check: a deferred finalize either sees this
+                  // steer or finalized first, and then the check above refused the steer.
+                  context.promptSettled = false;
+                  context.promptSettledStatus = null;
+                  context.backgroundFinalizeGeneration += 1;
+                  yield* options.testHooks?.onSteerAdmitted?.() ?? Effect.void;
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
                   );
@@ -11020,9 +11030,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (yield* Deferred.isDone(context.promptWireSettled)) {
                     context.promptWireSettled = yield* Deferred.make<void, never>();
                   }
-                  context.promptSettled = false;
-                  context.promptSettledStatus = null;
-                  context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   context.lastProgressAt = context.promptSentAt;
                   const watchdog = context.inactivityWatchdog;

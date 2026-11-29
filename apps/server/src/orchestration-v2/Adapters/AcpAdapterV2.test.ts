@@ -12549,6 +12549,167 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a steered turn open when its deferred finalize fires mid-steer", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      const firstPromptStarted = yield* Deferred.make<void>();
+      const firstPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const steerPromptStarted = yield* Deferred.make<void>();
+      const steerPromptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+      const promptHeld = yield* Deferred.make<void>();
+      const finalizeScheduled = yield* Deferred.make<Duration.Input>();
+      const debounceDeciding = yield* Deferred.make<void>();
+      const steerAdmitted = yield* Deferred.make<void>();
+      const debounceResumed = yield* Deferred.make<void>();
+      let prompts = 0;
+      let pendingReplyChecks = 0;
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        testHooks: {
+          afterPromptSettledWithBackgroundWork: () =>
+            Deferred.succeed(promptHeld, undefined).pipe(Effect.asVoid),
+          onDeferredFinalizeScheduled: (debounce) =>
+            Deferred.succeed(finalizeScheduled, debounce).pipe(Effect.asVoid),
+          // Holds the steer between admission and applying it until the debounce has decided.
+          onSteerAdmitted: () =>
+            Deferred.succeed(steerAdmitted, undefined).pipe(
+              Effect.andThen(Deferred.await(debounceResumed)),
+            ),
+        },
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          deferFinalizeForBackgroundWork: true,
+          toolOutlivesPrompt: (tool) => tool.toolCallId === "call-background",
+          // The debounce's first check runs before the steer; its final decision runs after.
+          hasPendingReply: () =>
+            ++pendingReplyChecks === 1
+              ? Deferred.succeed(debounceDeciding, undefined).pipe(
+                  Effect.andThen(Deferred.await(steerAdmitted)),
+                  Effect.andThen(Deferred.succeed(debounceResumed, undefined)),
+                  Effect.as(false),
+                )
+              : Effect.succeed(false),
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdateHandler = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (_payload, promptOptions) =>
+                Effect.gen(function* () {
+                  if (promptOptions?.dispatched) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  if (++prompts === 1) {
+                    yield* Deferred.succeed(firstPromptStarted, undefined);
+                    return yield* Deferred.await(firstPromptGate);
+                  }
+                  yield* Deferred.succeed(steerPromptStarted, undefined);
+                  return yield* Deferred.await(steerPromptGate);
+                }),
+            }),
+          }),
+        },
+      });
+      const threadId = ThreadId.make("thread-acp-steer-deferred-finalize");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-steer-deferred-finalize"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turnInput = makeTurnInput({
+        threadId,
+        providerThread,
+        instanceId,
+        runtimePolicy,
+        now: yield* DateTime.now,
+      });
+      yield* runtime.startTurn(turnInput);
+      yield* Deferred.await(firstPromptStarted);
+      const update = (update: EffectAcpSchema.SessionUpdate) =>
+        sessionUpdateHandler!({ sessionId: "mock-session-1", update });
+      yield* update({
+        sessionUpdate: "tool_call",
+        toolCallId: "call-background",
+        title: "background job",
+        kind: "execute",
+        status: "in_progress",
+      });
+      yield* Deferred.succeed(firstPromptGate, { stopReason: "end_turn" });
+      yield* Deferred.await(promptHeld);
+      yield* update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-background",
+        status: "completed",
+      });
+      yield* TestClock.adjust(yield* Deferred.await(finalizeScheduled));
+      yield* Deferred.await(debounceDeciding);
+
+      yield* runtime.steerTurn({
+        threadId,
+        runId: turnInput.runId,
+        providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        }),
+        message: {
+          messageId: MessageId.make("message-acp-steer-deferred-finalize"),
+          text: "Also add a legend",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      yield* Deferred.await(steerPromptStarted);
+      yield* update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "STEERED_REPLY" },
+      });
+      yield* Deferred.succeed(steerPromptGate, { stopReason: "end_turn" });
+      const run: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      while (true) {
+        const event = yield* Queue.take(events);
+        run.push(event);
+        if (event.type === "turn.terminal") break;
+      }
+      assert.include(
+        JSON.stringify(run),
+        "STEERED_REPLY",
+        "the settled prompt's debounce must not end the turn the steer reopened",
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   // A dev server started as a background shell never exits, so it must not hold the root turn.
   const startGrokBackgroundShellTurn = Effect.fnUntraced(function* (name: string) {
     const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

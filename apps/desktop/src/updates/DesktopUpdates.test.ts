@@ -1124,6 +1124,7 @@ describe("DesktopUpdates", () => {
         // A backed-out switch's download keeps reporting progress until it finishes.
         harness.emit("download-progress", { percent: 40 });
         yield* flushCallbacks;
+        assert.notEqual((yield* updates.getState).status, "downloading");
         harness.emit("update-downloaded", { version: "1.2.4-nightly.20261027.1" });
         yield* flushCallbacks;
 

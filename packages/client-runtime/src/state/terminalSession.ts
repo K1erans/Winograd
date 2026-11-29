@@ -170,6 +170,15 @@ export function combineTerminalSessionState(
   };
 }
 
+/** The server sends these only once no process runs, so a write must not target the old PID. */
+function withoutProcess(
+  current: TerminalBufferState,
+  status: "exited" | "closed" | "error",
+  error: string | null,
+): TerminalBufferState {
+  return { ...current, pid: null, status, error, version: current.version + 1 };
+}
+
 export function applyTerminalAttachStreamEvent(
   current: TerminalBufferState,
   event: TerminalAttachStreamEvent,
@@ -212,26 +221,10 @@ export function applyTerminalAttachStreamEvent(
         version: current.version + 1,
       };
     case "exited":
-      return {
-        ...current,
-        status: "exited",
-        error: null,
-        version: current.version + 1,
-      };
     case "closed":
-      return {
-        ...current,
-        status: "closed",
-        error: null,
-        version: current.version + 1,
-      };
+      return withoutProcess(current, event.type, null);
     case "error":
-      return {
-        ...current,
-        status: "error",
-        error: event.message,
-        version: current.version + 1,
-      };
+      return withoutProcess(current, "error", event.message);
     case "activity": {
       const grid = nextGrid(current.grid, event);
       return grid === current.grid ? current : { ...current, grid };

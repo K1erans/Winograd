@@ -87,6 +87,14 @@ describe("updateMachine", () => {
     expect(failedInstall.status).toBe("downloaded");
     expect(failedInstall.errorContext).toBe("install");
     expect(failedInstall.canRetry).toBe(true);
+
+    // A background updater error clears the percent; installing from it still lands on downloaded.
+    const failedFromError = reduceDesktopUpdateStateOnInstallFailure(
+      { ...downloaded, status: "error", downloadPercent: null, errorContext: null },
+      "backend shutdown timed out",
+    );
+    expect(failedFromError.status).toBe("downloaded");
+    expect(failedFromError.downloadPercent).toBe(100);
   });
 
   it("clears stale available state when no update is available", () => {

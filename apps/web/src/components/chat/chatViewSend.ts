@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
@@ -55,6 +56,12 @@ import { recallComposerMessage } from "./composerPromptHistory";
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
+
+// The atom is the flag itself, so every write through `sendInFlight.current` re-renders its
+// readers; an effect gated on a plain ref would miss the release.
+export const draftSendInFlightAtom = Atom.family((_routeKey: string) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
 const draftSendStateByRouteKey = new Map<
   string,
   {
@@ -65,7 +72,18 @@ const draftSendStateByRouteKey = new Map<
 export function draftSendState(routeKey: string) {
   let state = draftSendStateByRouteKey.get(routeKey);
   if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
+    const sendInFlightAtom = draftSendInFlightAtom(routeKey);
+    state = {
+      sendInFlight: {
+        get current() {
+          return appAtomRegistry.get(sendInFlightAtom);
+        },
+        set current(value) {
+          appAtomRegistry.set(sendInFlightAtom, value);
+        },
+      },
+      uncertainSubmissions: { current: new Map() },
+    };
     draftSendStateByRouteKey.set(routeKey, state);
   }
   return state;

@@ -1951,6 +1951,51 @@ it.effect.each([false, true])("rejects thread.create for an existing id (deleted
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a first message on an imported native thread records the run as its first", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:imported-first-run");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-imported-first-run"),
+      threadId,
+      projectId: ProjectId.make("project:imported-first-run"),
+      title: "Imported",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      importedNativeThread: {
+        ref: { driver: adapter.driver, nativeId: "native-imported", strength: "strong" },
+      },
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("message-imported-first-run"),
+      threadId,
+      messageId: MessageId.make("message:imported-first-run"),
+      text: "Continue",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const { runs, providerThreads } = yield* projections.getThreadRecords(threadId, [
+      "runs",
+      "providerThreads",
+    ]);
+    assert.equal(providerThreads.length, 1);
+    assert.deepEqual(
+      [providerThreads[0]!.firstRunOrdinal, providerThreads[0]!.lastRunOrdinal],
+      [runs[0]!.ordinal, runs[0]!.ordinal],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("starts, finishes and follows up a task without reading the parent's history", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

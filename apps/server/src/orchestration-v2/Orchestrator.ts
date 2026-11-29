@@ -1506,6 +1506,14 @@ export function shouldPrepareLegacyImportHandoff(input: {
   );
 }
 
+/** A run delivered to a provider thread is its first one unless an earlier run already was. */
+function providerThreadRunOrdinals(
+  providerThread: Pick<OrchestrationV2ProviderThread, "firstRunOrdinal">,
+  ordinal: NonNullable<OrchestrationV2ProviderThread["lastRunOrdinal"]>,
+): Pick<OrchestrationV2ProviderThread, "firstRunOrdinal" | "lastRunOrdinal"> {
+  return { firstRunOrdinal: providerThread.firstRunOrdinal ?? ordinal, lastRunOrdinal: ordinal };
+}
+
 function appendContextHandoffId(
   handoffIds: OrchestrationV2ProviderThread["handoffIds"],
   handoffId: OrchestrationV2ContextHandoff["id"] | null,
@@ -3127,8 +3135,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...deliveryProviderThread,
         providerSessionId,
         status: deliveryProviderThread.status === "error" ? "error" : "not_loaded",
-        firstRunOrdinal: queuedProviderThread.firstRunOrdinal ?? ordinal,
-        lastRunOrdinal: ordinal,
+        ...providerThreadRunOrdinals(queuedProviderThread, ordinal),
         handoffIds: appendContextHandoffId(
           appendContextHandoffId(queuedProviderThread.handoffIds, handoff?.id ?? null),
           legacyImportRecoveryHandoff?.id ?? null,
@@ -6961,7 +6968,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : {
               ...existingTargetProviderThread,
               providerSessionId: targetProviderSessionId,
-              lastRunOrdinal: targetRun.ordinal,
+              ...providerThreadRunOrdinals(existingTargetProviderThread, targetRun.ordinal),
               updatedAt: now,
             };
       const transferId = yield* mapDispatchError(input.command)(
@@ -8759,7 +8766,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : {
               ...reusableProviderThread,
               providerSessionId,
-              lastRunOrdinal: ordinal,
+              ...providerThreadRunOrdinals(reusableProviderThread, ordinal),
               handoffIds: appendContextHandoffId(
                 reusableProviderThread.handoffIds,
                 legacyImportHandoff?.id ?? null,
@@ -9467,8 +9474,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const providerThread: OrchestrationV2ProviderThread = {
       ...ensuredProviderThread,
       status: ensuredProviderThread.status === "error" ? "error" : "active",
-      firstRunOrdinal: ensuredProviderThread.firstRunOrdinal ?? ordinal,
-      lastRunOrdinal: ordinal,
+      ...providerThreadRunOrdinals(ensuredProviderThread, ordinal),
       handoffIds: [
         ...ensuredProviderThread.handoffIds,
         ...[

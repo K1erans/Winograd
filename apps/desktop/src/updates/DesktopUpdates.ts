@@ -331,10 +331,6 @@ function shouldBroadcastDownloadProgress(
   currentState: DesktopUpdateState,
   nextPercent: number,
 ): boolean {
-  if (currentState.status !== "downloading") {
-    return true;
-  }
-
   const currentPercent = currentState.downloadPercent;
   if (currentPercent === null) {
     return true;
@@ -1241,6 +1237,9 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
           const state = yield* Ref.get(updateStateRef);
+          // A download this service no longer runs (interrupted, or from a track switched away
+          // from) keeps reporting; only update-downloaded may change the state it left behind.
+          if (state.status !== "downloading") return;
           const percent = Math.floor(progress.percent);
           if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
             yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));

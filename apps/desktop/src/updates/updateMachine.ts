@@ -233,6 +233,7 @@ export function reduceDesktopUpdateStateOnInstallFailure(
     ...withoutTrackMismatch(state),
     status: "downloaded",
     message,
+    downloadPercent: 100,
     errorContext: "install",
     canRetry: true,
   };
