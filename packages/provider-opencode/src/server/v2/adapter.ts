@@ -5345,13 +5345,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
           }
           // Stop between steer executions retracts pending steers and skips any run they already started.
+          // Events may end this turn or start the next while the reply is awaited, so re-check under the lock.
           if (!reply.value.interrupted && state.active === turn && turn.heldEnd !== undefined) {
-            markUnsettled(state);
-            yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
-            return yield* cancelStrandedSteers(state);
+            const finished = yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (state.active !== turn || turn.heldEnd === undefined) return false;
+                markUnsettled(state);
+                yield* finishTurn(state, { status: "interrupted" });
+                return true;
+              }),
+            );
+            if (finished) yield* cancelStrandedSteers(state);
+            return;
           }
           if (!reply.value.interrupted && state.active === turn && turn.unsent) {
-            return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
+            return yield* lock.withPermit(
+              Effect.suspend(() =>
+                state.active === turn && turn.unsent
+                  ? finishTurn(state, { status: "interrupted" })
+                  : Effect.void,
+              ),
+            );
           }
           if (!reply.value.interrupted && state.active === turn) {
             turn.interrupted = false;
