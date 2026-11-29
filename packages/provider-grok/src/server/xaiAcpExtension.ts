@@ -142,14 +142,22 @@ const XAiPayloadObjectSchema = Schema.Record(Schema.String, Schema.UndefinedOr(S
 
 type XAiPayloadObject = typeof XAiPayloadObjectSchema.Type;
 
-const decodeXAiPayloadObject = Schema.decodeUnknownOption(XAiPayloadObjectSchema);
+// Shallow on purpose: these reads run several times per streaming tool update, and a full
+// Schema.Json walk of rawOutput (which can carry large byte arrays) is too slow there.
+function isXAiPayloadObject<T>(value: T): value is T & XAiPayloadObject {
+  return Predicate.isObject(value);
+}
+
+function payloadObject<T>(value: T): XAiPayloadObject | undefined {
+  return isXAiPayloadObject(value) ? value : undefined;
+}
 
 const decodeByteTextInput = Schema.decodeUnknownOption(
   Schema.Union([Schema.String, Schema.Array(Schema.Number)]),
 );
 
 function jsonObject(value: Schema.Json | undefined): XAiPayloadObject | undefined {
-  return Option.getOrUndefined(decodeXAiPayloadObject(value));
+  return payloadObject(value);
 }
 
 function nonEmptyString(value: Schema.Json | undefined): string | undefined {
@@ -177,7 +185,7 @@ function decodeByteText(value: Schema.Json | undefined): string | undefined {
 }
 
 function xAiToolOutputText(toolCall: AcpToolCallState): string | undefined {
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
 
   if (rawOutput !== undefined) {
     const direct =
@@ -208,7 +216,7 @@ function xAiToolOutputText(toolCall: AcpToolCallState): string | undefined {
 
   const text = content
     .flatMap((entry) => {
-      const record = Option.getOrUndefined(decodeXAiPayloadObject(entry));
+      const record = payloadObject(entry);
       const nested = jsonObject(record?.content);
 
       return nonEmptyString(nested?.text) ?? nonEmptyString(record?.text) ?? [];
@@ -293,7 +301,7 @@ function isXAiGetSubagentOutputTool(
   const variant = nonEmptyString(rawInput?.variant)?.toLowerCase();
 
   if (variant === "taskoutput" || variant === "task_output") return true;
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const outputType = nonEmptyString(rawOutput?.type)?.toLowerCase();
 
   if (outputType === "taskoutput" || outputType === "task_output") return true;
@@ -307,12 +315,12 @@ export function isXAiMonitorTool(toolCall: AcpToolCallState): boolean {
   const title = titleKey(toolCall);
 
   if (title === "monitor" || title.startsWith("monitor ")) return true;
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
   const variant = nonEmptyString(rawInput?.variant)?.toLowerCase();
 
   if (variant === "monitor") return true;
   // Start ACK titles can be generic; the structured Monitor envelope remains authoritative.
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const outputType = nonEmptyString(rawOutput?.type)?.toLowerCase();
 
   if (outputType === "monitor") return true;
@@ -326,7 +334,7 @@ export function isXAiMonitorTool(toolCall: AcpToolCallState): boolean {
  * The task ends on a completion notification or completed TaskOutput for its task id.
  */
 export function xAiBackgroundShellTaskId(toolCall: AcpToolCallState): string | undefined {
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
 
   return nonEmptyString(rawOutput?.type) === "BackgroundTaskStarted"
     ? nonEmptyString(rawOutput?.task_id)
@@ -339,7 +347,7 @@ export function extractXAiMonitorTaskId(toolCall: AcpToolCallState): string | un
   if (backgroundShellTaskId !== undefined) return backgroundShellTaskId;
 
   if (!isXAiMonitorTool(toolCall)) return undefined;
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
 
   if (rawOutput !== undefined && nonEmptyString(rawOutput.type)?.toLowerCase() === "monitor") {
     const structured = nonEmptyString(rawOutput.taskId) ?? nonEmptyString(rawOutput.task_id);
@@ -358,7 +366,7 @@ export function extractXAiMonitorTaskId(toolCall: AcpToolCallState): string | un
     if (fromAck !== undefined) return fromAck;
   }
 
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
 
   return (
     nonEmptyString(rawInput?.task_id) ??
@@ -370,13 +378,13 @@ export function extractXAiMonitorTaskId(toolCall: AcpToolCallState): string | un
 /** Persistent monitors must not hold root-turn deferred finalize. */
 export function isXAiPersistentMonitor(toolCall: AcpToolCallState): boolean {
   if (!isXAiMonitorTool(toolCall)) return false;
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
 
   if (rawOutput !== undefined && nonEmptyString(rawOutput.type)?.toLowerCase() === "monitor") {
     return rawOutput.persistent === true;
   }
 
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
 
   return rawInput?.persistent === true;
 }
@@ -386,7 +394,7 @@ export function extractXAiBackgroundTaskCompletion(toolCall: AcpToolCallState): 
   readonly status: "running" | "completed" | "failed";
   readonly appendOutput: string;
 }> {
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
 
   if (!isXAiGetSubagentOutputTool(toolCall, rawInput)) return [];
   const text = xAiToolOutputText(toolCall);
@@ -436,8 +444,8 @@ export function extractXAiKilledBackgroundTasks(toolCall: AcpToolCallState): Rea
   readonly appendOutput: string;
 }> {
   const title = titleKey(toolCall);
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const variant = nonEmptyString(rawInput?.variant)?.toLowerCase();
   const legacy = title.includes("kill_command_or_subagent") || variant === "kill";
 
@@ -659,7 +667,7 @@ function resolveXAiAcpToolTitle(toolCall: AcpToolCallState): string | undefined 
     return nonEmptyString(toolCall.title);
   }
 
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
   const description = nonEmptyString(rawInput?.description);
   const variant = nonEmptyString(rawInput?.variant)?.toLowerCase();
 
@@ -685,7 +693,7 @@ function resolveXAiAcpToolTitle(toolCall: AcpToolCallState): string | undefined 
 
   const command =
     nonEmptyString(rawInput?.command) ??
-    nonEmptyString(Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput))?.command);
+    nonEmptyString(payloadObject(toolCall.data.rawOutput)?.command);
 
   if (command !== undefined) {
     if (command.length <= 80) return command;
@@ -703,8 +711,8 @@ function resolveXAiAcpToolTitle(toolCall: AcpToolCallState): string | undefined 
 // Grok calls MCP tools through its `use_tool` built-in as "<server>__<tool>" and wraps results as
 // { type: "MCP", output: { OkayOutput } | { Error } }; rewrite both into the generic ACP MCP shapes.
 function normalizeXAiMcpToolCall(toolCall: AcpToolCallState): AcpToolCallState {
-  const meta = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.meta));
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const meta = payloadObject(toolCall.data.meta);
+  const rawInput = payloadObject(toolCall.data.rawInput);
   const toolName = nonEmptyString(rawInput?.tool_name) ?? "";
   const separator = toolName.indexOf("__");
 
@@ -713,7 +721,7 @@ function normalizeXAiMcpToolCall(toolCall: AcpToolCallState): AcpToolCallState {
     separator > 0 &&
     separator + 2 < toolName.length;
 
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const result = rawOutput?.type === "MCP" ? jsonObject(rawOutput.output) : undefined;
 
   const text = Predicate.isString(result?.Error)
@@ -756,7 +764,7 @@ export function normalizeXAiAcpToolCallState(incoming: AcpToolCallState): AcpToo
       ? { ...toolCall, title: resolvedTitle }
       : toolCall;
 
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(withTitle.data.rawOutput));
+  const rawOutput = payloadObject(withTitle.data.rawOutput);
   const outputType = nonEmptyString(rawOutput?.type)?.toLowerCase();
   const reportedRunning = withTitle.status === "inProgress" || withTitle.status === "pending";
 
@@ -929,7 +937,7 @@ function taskIdsFromGetOutputTool(
 }
 
 function structuredTaskIdFromGetOutputTool(toolCall: AcpToolCallState): string | undefined {
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const result = jsonObject(rawOutput?.Result) ?? jsonObject(rawOutput?.result);
 
   return (
@@ -964,7 +972,7 @@ function resultFromGetOutputTool(
   toolCall: AcpToolCallState,
   output: string | undefined,
 ): string | null {
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const result = jsonObject(rawOutput?.Result) ?? jsonObject(rawOutput?.result);
 
   const structured =
@@ -995,7 +1003,7 @@ function statusFromGetOutputTool(
   output: string | undefined,
 ): "running" | "completed" | "failed" {
   if (toolCall.status === "failed") return "failed";
-  const rawOutput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawOutput));
+  const rawOutput = payloadObject(toolCall.data.rawOutput);
   const result = jsonObject(rawOutput?.Result) ?? jsonObject(rawOutput?.result);
   const structuredStatus = nonEmptyString(result?.status)?.toLowerCase();
 
@@ -1031,7 +1039,7 @@ function statusFromGetOutputTool(
 export function extractXAiAcpSubagentUpdate(
   toolCall: AcpToolCallState,
 ): XAiAcpSubagentUpdate | undefined {
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(toolCall.data.rawInput));
+  const rawInput = payloadObject(toolCall.data.rawInput);
   const output = xAiToolOutputText(toolCall);
 
   if (isXAiGetSubagentOutputTool(toolCall, rawInput)) {
@@ -1317,7 +1325,7 @@ export function extractGrokPlanMarkdownFromToolCallData(
     return trimmed.length > 0 ? trimmed : undefined;
   };
 
-  const rawInput = Option.getOrUndefined(decodeXAiPayloadObject(data.rawInput));
+  const rawInput = payloadObject(data.rawInput);
 
   if (rawInput !== undefined) {
     const filePath =
@@ -1336,7 +1344,7 @@ export function extractGrokPlanMarkdownFromToolCallData(
 
   if (Array.isArray(content)) {
     for (const rawBlock of content) {
-      const block = Option.getOrUndefined(decodeXAiPayloadObject(rawBlock));
+      const block = payloadObject(rawBlock);
 
       if (block === undefined || block.type !== "diff") {
         continue;

@@ -609,9 +609,9 @@ export function workflowResultLines(
 ): ReadonlyArray<{ readonly label: string | null; readonly value: string }> {
   if (result === null) return [];
 
-  if (!Predicate.isObject(result)) return [{ label: null, value: String(result) }];
-
   if (Array.isArray(result)) return [{ label: null, value: JSON.stringify(result) }];
+
+  if (!Predicate.isObject(result)) return [{ label: null, value: String(result) }];
 
   return Object.entries(result).map(([label, value]) => ({
     label,

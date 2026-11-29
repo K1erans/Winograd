@@ -599,6 +599,10 @@ describe("workflowResultLines", () => {
     ]);
     expect(workflowResultLines(null)).toEqual([]);
   });
+
+  it("shows an array result as JSON, not as its joined items", () => {
+    expect(workflowResultLines(["a", { x: 1 }])).toEqual([{ label: null, value: '["a",{"x":1}]' }]);
+  });
 });
 
 describe("readWorkflowQuestion", () => {

@@ -1285,13 +1285,12 @@ export class GhosttyTerminalCore {
       let background =
         written >= 4 ? this.readColor(this.cellQuery + CELL_QUERY.background) : defaultBackground;
 
-      let foreground = Match.value(written).pipe(
-        Match.when(5, () => this.readColor(this.cellQuery + CELL_QUERY.foreground)),
-        Match.when(3, () =>
-          this.getCellColor(cellsIterator, CELL_DATA.foreground, defaultForeground),
-        ),
-        Match.orElse(() => defaultForeground),
-      );
+      // Per-cell hot loop: plain branches, no Match pipeline allocated per cell.
+      let foreground = defaultForeground;
+
+      if (written === 5) foreground = this.readColor(this.cellQuery + CELL_QUERY.foreground);
+      else if (written === 3)
+        foreground = this.getCellColor(cellsIterator, CELL_DATA.foreground, defaultForeground);
 
       let text = "";
 
